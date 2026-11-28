@@ -12,11 +12,13 @@ from unittest import mock
 import numpy as np
 from fastapi.testclient import TestClient
 
-from speech_engine import main, pipeline
+from speech_engine import main, pipeline, speakers
 from speech_engine.logic import Word
 
 SR = 16000
 B64 = base64.b64encode(b"audio").decode()
+SPK1, SPK2 = "0b8e3f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "1c9f4a7b-2d3e-4f60-9bac-1d2e3f4a5b6c"
+SMP1, SMP2 = "2d0a5b8c-3e4f-4a71-8cbd-2e3f4a5b6c7d", "3e1b6c9d-4f50-4b82-9dce-3f4a5b6c7d8e"
 DIAR = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]}}
 
 
@@ -30,8 +32,21 @@ class FakeModels:
         self.texts, self.detected, self.align_error = list(texts), detected, align_error
         self.transcribe_calls, self.align_calls = [], []
 
-    def diarize(self, audio, sr):
-        return [(0.0, 4.0, "A"), (5.0, 9.0, "B")]
+    clusters = {"A": np.array([1.0, 0, 0]), "B": np.array([0, 1.0, 0])}
+    turn_vectors = None  # embed() answers for the turns; None: each turn as its cluster
+    diarize_calls: list
+
+    def diarize(self, audio, sr, num_speakers=None):
+        self.diarize_calls = getattr(self, "diarize_calls", []) + [num_speakers]
+        return [(0.0, 4.0, "A"), (5.0, 9.0, "B")], self.clusters
+
+    def embed(self, clips, sr):
+        self.embed_calls = getattr(self, "embed_calls", []) + [len(clips)]
+        if len(clips) == 2 and self.turn_vectors is None:
+            return [self.clusters["A"], self.clusters["B"]]
+        if len(clips) == 2:
+            return self.turn_vectors
+        return [np.array([0, 0, 1.0]) for _ in clips]  # a sample from a URL
 
     def transcribe(self, clips, sr, language):
         self.transcribe_calls.append((len(clips), max(len(c) / sr for c in clips), language))
@@ -214,6 +229,53 @@ class MainTest(unittest.TestCase):
             self.assertEqual(r.json()["error"]["status"], "INVALID_ARGUMENT")
             r = c.post("/v1beta/interactions", content=b"not json", headers={"content-type": "application/json"})
             self.assertEqual(r.status_code, 400)
+
+    def test_known_speakers_name_clusters_and_cache_new_embeddings(self):
+        m = FakeModels()
+        known = [{"id": SPK1, "samples": [{"id": SMP1, "embedding": speakers.to_b64(np.array([0.9, 0.1, 0]))}]},
+                 {"id": SPK2, "samples": [{"id": SMP2, "uri": "https://storage.googleapis.com/B/speakers/x/s.wav"}]}]
+        with mock.patch.dict(main.SETUP, {"diarization": "pyannote/x"}), ready_client(m) as c:
+            r = c.post("/v1beta/interactions", json=body({**DIAR, "known_speakers": known,
+                                                          "embedding_model": "pyannote/x", "num_speakers": 2}))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([w["speaker"] for w in words(r)][:1], [f"known:{SPK1}"])
+        self.assertEqual(words(r)[-1]["speaker"], "spk_1")  # B matches no known speaker: the sample of SPK2 is [0,0,1]
+        match = r.json()["speaker_match"]
+        self.assertEqual(list(match["sample_embeddings"]), [SMP2])  # only the URL sample was embedded
+        self.assertEqual(match["moved_turns"], 0)
+        self.assertEqual({x["cluster"]: x["label"] for x in match["clusters"]}, {"A": f"known:{SPK1}", "B": "spk_1"})
+        self.assertEqual(m.diarize_calls, [2])
+
+    def test_known_speaker_takes_a_turn_of_another_cluster(self):
+        m = FakeModels()
+        m.turn_vectors = [np.array([1.0, 0, 0]), np.array([1.0, 0.05, 0])]  # turn 2 sounds like the known speaker
+        known = [{"id": SPK1, "samples": [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0]))}]}]
+        with mock.patch.dict(main.SETUP, {"diarization": "pyannote/x"}), ready_client(m) as c:
+            r = c.post("/v1beta/interactions", json=body({**DIAR, "known_speakers": known, "embedding_model": "pyannote/x"}))
+        self.assertEqual({w["speaker"] for w in words(r)}, {f"known:{SPK1}"})
+        self.assertEqual(r.json()["speaker_match"]["moved_turns"], 1)
+
+    def test_turn_move_compares_with_the_clusters_of_this_file(self):
+        # The library sample is from another recording (cosine 0.6 with cluster A). Turn 1 is near A (0.8) and less near
+        # B (0.6); against the library centroid (0.48) it would move to B.
+        m = FakeModels()
+        m.turn_vectors = [np.array([0.8, 0.6, 0]), np.array([0, 1.0, 0])]
+        known = [{"id": SPK1, "samples": [{"id": SMP1, "embedding": speakers.to_b64(np.array([0.6, 0, 0.8]))}]}]
+        with mock.patch.dict(main.SETUP, {"diarization": "pyannote/x"}), ready_client(m) as c:
+            r = c.post("/v1beta/interactions", json=body({**DIAR, "known_speakers": known, "embedding_model": "pyannote/x"}))
+        self.assertEqual(words(r)[0]["speaker"], f"known:{SPK1}")
+        self.assertEqual(r.json()["speaker_match"]["moved_turns"], 0)
+
+    def test_other_embedding_model_is_rejected(self):
+        known = [{"id": SPK1, "samples": [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0]))}]}]
+        with mock.patch.dict(main.SETUP, {"diarization": "pyannote/x"}), ready_client(FakeModels()) as c:
+            r = c.post("/v1beta/interactions", json=body({**DIAR, "known_speakers": known, "embedding_model": "old"}))
+        self.assertEqual(r.status_code, 400)
+
+    def test_no_known_speakers_no_match_block(self):
+        with ready_client(FakeModels()) as c:
+            r = c.post("/v1beta/interactions", json=body())
+        self.assertNotIn("speaker_match", r.json())
 
     @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg is not installed")
     def test_decode_wav(self):

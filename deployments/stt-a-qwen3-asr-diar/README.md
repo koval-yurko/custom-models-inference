@@ -23,7 +23,8 @@ deployments/stt-a-qwen3-asr-diar/
   *.tf, tests/                     Terraform: model facade (Vertex AI, Runpod, gateway, CORS proxy), STT API service, alerts
   services/speech_engine/          speech engine (GPU, Vertex AI and Runpod): the main work, audio to text with speakers
     speech_engine/main.py          HTTP server: /health, /v1beta/interactions, the setup record
-    speech_engine/pipeline.py      the work: decode, diarize, transcribe each turn, time each word
+    speech_engine/pipeline.py      the work: decode, diarize, name known speakers, transcribe each turn, time each word
+    speech_engine/speakers.py      known speakers: match clusters and turns with the sample embeddings (numpy only)
     speech_engine/logic.py         pure rules: request check, turns, language map, the answer shape
     speech_engine/models.py        the 3 real models (Qwen3-ASR, ForcedAligner, Pyannote); needs the GPU
     tests/, Dockerfile, cloudbuild.yaml, requirements.txt
@@ -31,6 +32,7 @@ deployments/stt-a-qwen3-asr-diar/
     stt_api/server.py              HTTP server (CORS, JSON); __main__.py starts it
     stt_api/routes.py              the route table
     stt_api/files.py               uploads and transcript history: checks, file list, speaker names
+    stt_api/speakers.py            the speaker library: known speakers, voice samples, the embedding cache
     stt_api/bucket.py              bucket layout: object names and id formats
     stt_api/gcp.py                 GCS store, signed URLs, the speech engine call (CORS proxy, ID token), tokens
     stt_api/evaluation/            extra: scores against a reference (reference.py, metrics.py, scoring.py)
@@ -53,7 +55,16 @@ The main flow is upload, then transcribe: `stt_api` stores the file and calls `s
 | `GET /v1beta/files/<id>/reference` | - | The reference, or `404` when the file has none |
 | `GET /v1beta/files/<id>/versions/<version_id>/score` | - | `wer`, `cpwer`, `mapping` (`{"spk_1": "Alice"}`), `der` (`{der, missed, false_alarm, confusion}` or `null`), `ref_speakers`, `hyp_speakers`, `speed`, `setup`. `404` without a reference |
 | `GET /v1beta/scores` | - | `{"rows": [1 score per version of each file with a reference], "setups": [{setup, files, versions, wer, cpwer, der}]}` |
-| `POST /v1beta/files/<id>/transcribe` | `{"language_codes"?: ["en"], "diarization"?: true, "label"?: "..."}` | `201` with the new version. A GPU `429` (cold start) or error comes back as is, and nothing is saved |
+| `POST /v1beta/files/<id>/transcribe` | `{"language_codes"?: ["en"], "diarization"?: true, "label"?: "...", "speakers"?: true \| false \| ["<speaker id>"], "num_speakers"?: 1..8}` | `201` with the new version. With `diarization`, the speaker library is used by default (`speakers: true`). A GPU `429` (cold start) or error comes back as is, and nothing is saved |
+| `GET /v1beta/speakers` | - | `{"speakers": [{"id", "name", "created", "samples": [{"id", "file_id", "file_name", "version_id", "start", "end", "seconds", "created"}]}]}`. Only samples with a clip |
+| `POST /v1beta/speakers` | `{"name": "Alice"}` (1 to 40 chars) | `201` with the new speaker |
+| `PUT /v1beta/speakers/<id>` | `{"name": "Alice B."}` | The speaker with the new name |
+| `DELETE /v1beta/speakers/<id>` | - | `{"deleted": "<id>"}`: the speaker and all its samples |
+| `POST /v1beta/speakers/<id>/samples` | `{"file_id", "version_id"?, "start", "end", "size_bytes"}`: 1 to 30 s, a 16 kHz mono WAV | `201` with `sample`, `upload_url`, `method`, `headers`. The browser cuts the clip and sends it to the signed URL. At most 10 samples per speaker |
+| `GET /v1beta/speakers/<id>/samples/<sample_id>/audio` | - | `{"url", "mime_type": "audio/wav", "expires_in": 900}` |
+| `DELETE /v1beta/speakers/<id>/samples/<sample_id>` | - | `{"deleted": "<sample_id>"}` |
+
+Extensions of the GPU route (`transcription_config`, set by the STT API service): `known_speakers` (`[{"id", "samples": [{"id", "uri"} | {"id", "embedding"}]}]`, at most 100 speakers and 10 samples each), `embedding_model` (must be the `SETUP_DIARIZATION` of the GPU service when a sample sends an `embedding`) and `num_speakers`. The answer then has `speaker_match`: `clusters` (`cluster`, `label`, `speaker`, `best`, `similarity`), `moved_turns`, `failed_samples`. A known speaker has the label `known:<speaker id>`.
 
 Limits: 30 minutes of audio, 20 MB inline, 8 speakers, 600 s of GPU time per request (Vertex AI endpoint timeout). Errors are HTTP 400 with `{"error": {"code", "message", "status"}}`.
 
@@ -83,10 +94,10 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
    ```sh
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
      --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.6 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.7 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.4.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.5.0 --region=$GCP_REGION
    ```
 4. Apply. Step 1 (`hcp-sync.py`) made the Runpod secrets `slack_bot_token` and `slack_channel` (see [Runpod (own images: Slack from the container)](../../infra/README.md#runpod-own-images-slack-from-the-container)). Without them, the worker sends no Slack message. The apply makes the Vertex AI endpoint, the Runpod volume, template and endpoint, the gateway, the CORS proxy, the STT API service and the Slack alerts.
    ```sh
@@ -109,20 +120,20 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
 
 ### Update an existing deployment
 
-Use these steps after a code change. Run the commands from the repo root. Raise the tag in `variables.tf` for each image that changed (`image_tag` for `services/speech_engine`, `stt_api_image_tag` for `services/stt_api`), and use the same tags in step 1. A change only in `services/stt_api` needs steps 1, 3 and 5 only (no GPU step: Cloud Run starts the new revision).
+Use these steps after a code change. Run the commands from the repo root. The speaker library (images 0.2.7 and 0.5.0) also needs an apply of `infra/core` first: the audio bucket must allow `GET` from the browser (CORS), so the UI can cut a sample from the file audio. Raise the tag in `variables.tf` for each image that changed (`image_tag` for `services/speech_engine`, `stt_api_image_tag` for `services/stt_api`), and use the same tags in step 1. A change only in `services/stt_api` needs steps 1, 3 and 5 only (no GPU step: Cloud Run starts the new revision).
 
 1. Build the 2 images. Do this before step 3: without the `stt-a-qwen3-asr-diar-api` image, the new service does not start.
    ```sh
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
      --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.6 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.7 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.4.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.5.0 --region=$GCP_REGION
    gcloud artifacts docker images list $GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/models --include-tags \
      --filter="package~stt-a-qwen3-asr-diar" --format="table(package,tags)"
    ```
-   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.6` and `stt-a-qwen3-asr-diar-api` with tag `0.4.0`.
+   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.7` and `stt-a-qwen3-asr-diar-api` with tag `0.5.0`.
 2. Undeploy the GPU model. The model upload holds the image tag, so a new image needs a new upload.
    ```sh
    ./scripts/deploy.py undeploy deployments/stt-a-qwen3-asr-diar
@@ -158,6 +169,31 @@ This deployment moved from `vertex-model`, `gateway.tf` and `cors_proxy.tf` to t
 - New: the Runpod volume, template and endpoint, the `run.invoker` member of the STT API service on the proxy, the Runpod Slack alerts.
 - Removed: `google_project_iam_member.stt_api_predict` (the STT API service calls the proxy now, not Vertex AI).
 - No replace of `google_vertex_ai_endpoint`, `google_api_gateway_gateway` or a service account. If the plan shows one, stop and check `moved.tf` against `terraform state list`.
+
+## Speaker library
+
+Known speakers make the labels stable across files, and they fix some speaker errors. Design: [`docs/specs/2026-11-28-stt-speaker-library-design.md`](../../docs/specs/2026-11-28-stt-speaker-library-design.md). Research: [`docs/research/14-stt-speaker-samples.md`](../../docs/research/14-stt-speaker-samples.md).
+
+1. In a transcript, click ＋ on a turn of 1 voice ("Save as speaker sample"). Pick a known speaker or type a new name. Trim the range to 3 to 30 s, listen, and save. The browser cuts a 16 kHz mono WAV clip from the file audio.
+2. The page "🗣 Speaker library" (in the files column) lists the speakers and their samples. Play, rename and delete them there.
+3. Each new run with speakers sends the library to the GPU service. The "＋ New run" box can turn it off, pick a subset of the known speakers (useful with 20 or more speakers), and set the number of speakers.
+
+How the GPU service uses the samples (`speech_engine/speakers.py`):
+
+- Each known speaker gets 1 centroid: the mean of its sample embeddings. The embedding model is the one inside the Pyannote pipeline, so the vectors are in the same space as the Pyannote cluster centroids.
+- Clusters and known speakers pair 1 to 1, best cosine first, if the cosine is at least 0.5 and at least 0.05 above the next known speaker. A near tie between 2 known speakers gives no name.
+- A cluster left over joins the known speaker it is nearest to, if the cosine is at least 0.6 (1 person split in 2 clusters).
+- Each turn of 1.5 s or more gets its own embedding, and moves to another speaker of the file that is at least 0.1 nearer.
+
+These values are start values. Tune them with the Evaluation page: `speaker_match` in each version shows the cosine of each cluster. The STT API service caches each sample embedding in the object metadata of the sample, tagged with the diarization model in the `setup` of the GPU answer, so a run downloads and embeds only new samples. A large library costs 1 list call per run. To see the cache, read `custom_fields` (keys `emb` and `emb_model`) in `gcloud storage objects describe gs://$GCP_PROJECT_ID-stt-audio/speakers/<speaker id>/samples/<sample id>.json --format=json`.
+
+Verified on 2026-11-28 (images 0.2.7 and 0.5.0, Modal) through the gateway. The test file had 4 turns of 2 macOS `say` voices (A B A B, 23 s):
+
+1. A run without the library (`"speakers": false`) gave `spk_1`, `spk_2`, `spk_1`, `spk_2` (cold start 129 s, NVIDIA A10).
+2. 1 sample for each voice (the first turn of each, about 5 s) was saved with `POST /v1beta/speakers/<id>/samples` and a `PUT` of the WAV clip.
+3. The next run named all 4 turns `known:<id>` of the right speaker: cosine 0.963 and 0.905, `moved_turns` 0, `failed_samples` empty. The cache got both embeddings.
+4. A run after that used the cached embeddings (3 s warm) and gave the same names.
+5. `GET .../samples/<id>/audio` gave a signed URL. A `GET` on it with an `Origin` header returned the WAV with `Access-Control-Allow-Origin: *`.
 
 ## Evaluation
 
@@ -228,7 +264,7 @@ curl -s "$GW/v1beta/files/$ID/versions/$V/score" -H "x-api-key: $KEY" | python3 
 curl -s "$GW/v1beta/scores" -H "x-api-key: $KEY" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['setups'], indent=1))"
 ```
 
-Expected: `200` for the `PUT`. The newest version has a `setup` with `image_tag` `0.2.6` and `platform`. The score has `wer`, `cpwer`, `der`, `mapping` (`spk_1` to `Alice`) and `speed`. `scores` has 1 row per setup.
+Expected: `200` for the `PUT`. The newest version has a `setup` with `image_tag` `0.2.7` and `platform`. The score has `wer`, `cpwer`, `der`, `mapping` (`spk_1` to `Alice`) and `speed`. `scores` has 1 row per setup.
 
 Delete a stored file with all its versions and its reference: `curl -s -X DELETE "$GW/v1beta/files/$ID" -H "x-api-key: $KEY"`. Expected: `200` and `{"deleted": "<id>"}`. The same works for `.../versions/$V` and `.../reference`. There is no undo.
 

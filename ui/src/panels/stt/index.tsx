@@ -7,14 +7,16 @@ import Compare from "./Compare";
 import Confirm, { type Ask } from "./Confirm";
 import Evaluation from "./Evaluation";
 import Files from "./Files";
-import History, { type NewRun } from "./History";
+import History, { NEW_RUN, runBody, type NewRun } from "./History";
 import Player from "./Player";
 import RefEditor from "./RefEditor";
+import SampleDialog, { cutWav, type SampleSave, type SampleTurn } from "./SampleDialog";
+import SpeakerLibrary from "./SpeakerLibrary";
 import Speakers from "./Speakers";
 import Transcript from "./Transcript";
 import {
-  JSON_HDR, TIMEOUT_MSG, vtime, bestCpwer, hasUnsavedEdits, resolveView, draftFromVersion, formatReference, gatewayTimedOut, groupTurns, importReference, mimeOf, parseReference, refSeconds, refTime, renameRefSpeaker, when, words,
-  type FileRow, type Names, type RefTurn, type Reference, type Score, type SetupRow, type Summary, type Version, type View,
+  JSON_HDR, TIMEOUT_MSG, vtime, withLibNames, bestCpwer, hasUnsavedEdits, resolveView, draftFromVersion, formatReference, gatewayTimedOut, groupTurns, importReference, mimeOf, parseReference, refSeconds, refTime, renameRefSpeaker, when, words,
+  type FileRow, type LibSample, type LibSpeaker, type Names, type RefTurn, type Reference, type Score, type SetupRow, type Summary, type Version, type View,
 } from "./lib";
 
 // STT-A with stored files and transcript history (specs: docs/specs/2026-11-21-stt-a-design.md, layout:
@@ -33,7 +35,8 @@ export default function Stt({ model }: { model: ModelConfig }) {
   const hRef = useRef(h);
   hRef.current = h;
   const all = h.file === "all";
-  const fileId = all ? undefined : h.file;
+  const libView = h.file === "library"; // the global Speaker library page
+  const fileId = all || libView ? undefined : h.file;
 
   const [files, setFiles] = useState<FileRow[]>([]);
   const [setups, setSetups] = useState<SetupRow[]>([]);
@@ -45,7 +48,11 @@ export default function Stt({ model }: { model: ModelConfig }) {
   const [refText, setRefText] = useState("");
   const [refLang, setRefLang] = useState("");
   const [ticked, setTicked] = useState<string[]>([]);
-  const [newRun, setNewRun] = useState<NewRun>({ lang: "", diarize: true, label: "" });
+  const [newRun, setNewRun] = useState<NewRun>(NEW_RUN);
+  const [lib, setLib] = useState<LibSpeaker[]>([]);
+  const [sampleTurn, setSampleTurn] = useState<SampleTurn & { version: string }>(); // the open "Save as speaker sample" box
+  const [playingSample, setPlayingSample] = useState<string>();
+  const sampleAudio = useRef<HTMLAudioElement>(null);
   const [busy, setBusy] = useState("");
   const [startedAt, setStartedAt] = useState<number>();
   const [runError, setRunError] = useState<string>();
@@ -96,6 +103,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
     if (!res.ok) throw new Error(await errorText(res));
     return res.json();
   };
+  const loadLib = () => get<{ speakers: LibSpeaker[] }>("/v1beta/speakers").then((d) => setLib(d.speakers), (e) => setError(`Speaker library: ${e}`));
   const loadFiles = () => get<{ files: FileRow[] }>("/v1beta/files").then((d) => setFiles(d.files), (e) => setError(String(e)));
   const loadSetups = () =>
     get<{ rows: { file_id: string; cpwer: number }[]; setups: SetupRow[] }>("/v1beta/scores").then(
@@ -143,6 +151,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
   useEffect(() => {
     void loadFiles();
     void loadSetups();
+    void loadLib();
     const onHash = () => {
       const x = parseHash(location.hash);
       if (x.tab !== model.id) return;
@@ -282,7 +291,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
     }
   };
   const draftReference = () => {
-    const v = working ? full[working] : undefined;
+    const v = named(working ? full[working] : undefined);
     if (!v) return setError("Select a version first: its turns become the draft.");
     if (refText.trim() && !confirm("Replace the text in the editor with the working version?")) return;
     setRefText(draftFromVersion(words(v), v.response.output_text ?? "", v.names));
@@ -352,9 +361,67 @@ export default function Stt({ model }: { model: ModelConfig }) {
     });
   };
 
+  // --- speaker library ---
+  const saveSample = async (x: SampleSave) => {
+    const fid = fileId, t = sampleTurn;
+    if (!fid || !t) return;
+    // Cut the clip before a new speaker is made: a failed cut (no bucket CORS yet) must not leave an empty speaker.
+    const { url } = await get<{ url: string }>(`/v1beta/files/${fid}/audio`);
+    const wav = await cutWav(fid, url, x.start, x.end);
+    let sid = x.speakerId;
+    try {
+      if (!sid) {
+        const res = await call(model, "/v1beta/speakers", { method: "POST", headers: JSON_HDR, body: JSON.stringify({ name: x.name }) });
+        if (!res.ok) throw new Error(`New speaker: ${await errorText(res)}`);
+        sid = ((await res.json()) as LibSpeaker).id;
+      }
+      const res = await call(model, `/v1beta/speakers/${sid}/samples`, { method: "POST", headers: JSON_HDR, body: JSON.stringify({ file_id: fid, version_id: t.version, start: x.start, end: x.end, size_bytes: wav.size }) });
+      if (!res.ok) throw new Error(`Sample: ${await errorText(res)}`);
+      const u = (await res.json()) as { upload_url: string; method: string; headers: Record<string, string> };
+      const put = await fetch(u.upload_url, { method: u.method, headers: u.headers, body: wav }); // signed URL: no API key
+      if (!put.ok) throw new Error(`Sample upload: ${await errorText(put)}`);
+      setNote(`Sample saved (${(x.end - x.start).toFixed(1)} s). The next run with speakers uses it.`);
+    } finally {
+      await loadLib(); // also after an error, so the dialog offers a speaker made before the error, not a 2nd new one
+    }
+  };
+  const renameSpeaker = async (s: LibSpeaker, name: string) => {
+    const res = await call(model, `/v1beta/speakers/${s.id}`, { method: "PUT", headers: JSON_HDR, body: JSON.stringify({ name }) });
+    if (!res.ok) throw new Error(`Rename: ${await errorText(res)}`);
+    await loadLib();
+  };
+  const deleteSpeaker = (s: LibSpeaker) =>
+    setAsk({
+      title: "Delete this speaker?",
+      text: `"${s.name}" and ${s.samples.length} sample${s.samples.length === 1 ? "" : "s"}. Old versions keep the label, but show "deleted speaker".`,
+      action: "Delete speaker",
+      run: async () => (await remove(`/v1beta/speakers/${s.id}`), await loadLib()),
+    });
+  const deleteSample = (s: LibSpeaker, x: LibSample) =>
+    setAsk({
+      title: "Delete this sample?",
+      text: `${x.seconds.toFixed(1)} s of "${s.name}" from "${x.file_name}".`,
+      action: "Delete sample",
+      run: async () => (await remove(`/v1beta/speakers/${s.id}/samples/${x.id}`), await loadLib()),
+    });
+  const playSample = async (s: LibSpeaker, x: LibSample) => {
+    const a = sampleAudio.current;
+    if (!a) return;
+    if (playingSample === x.id) return a.pause();
+    try {
+      a.src = (await get<{ url: string }>(`/v1beta/speakers/${s.id}/samples/${x.id}/audio`)).url;
+      setPlayingSample(x.id);
+      await a.play();
+    } catch (e) {
+      setPlayingSample(undefined);
+      setError(String(e));
+    }
+  };
+  const named = (v?: Version) => (v ? withLibNames(v, lib) : undefined);
+
   // --- runs ---
   const transcribe = async (id: string, signal: AbortSignal, timing: Timing) => {
-    const body = { ...(newRun.lang ? { language_codes: [newRun.lang] } : {}), diarization: newRun.diarize, ...(newRun.label ? { label: newRun.label } : {}) };
+    const body = runBody(newRun);
     const path = `/v1beta/files/${id}/transcribe`;
     setCurl(curlFor(model, path, body));
     setBusy("Transcribing…");
@@ -424,15 +491,15 @@ export default function Stt({ model }: { model: ModelConfig }) {
 
   const tickVersion = (id: string) => setTicked((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id].slice(-2)));
   const partner = ticked.find((id) => id !== working);
-  const shown = [working, partner].map((id) => (id ? full[id] : undefined)).filter((v): v is Version => !!v);
+  const shown = [working, partner].map((id) => named(id ? full[id] : undefined)).filter((v): v is Version => !!v);
   const tabs: View[] = row !== "ref" ? ["transcript"] : REF_VIEWS;
   const editPage = !!detail && row === "ref" && view === "edit"; // the reference editor: full width, no files and history columns
   const wide = cmp || editPage;
 
   return (
-    <section className={`stt${all ? " stt-all-view" : ""}${wide ? " stt-compare-view" : ""}`}>
-      {!wide && <Files files={files} selected={h.file} best={best} busy={!!busy} onOpen={open} onAll={() => go({ file: "all", row: undefined, view: undefined, v: undefined }, true)} onUpload={upload} onDelete={deleteFile} onRefresh={() => void (setError(undefined), loadFiles(), loadSetups(), fileId && loadDetail(fileId))} />}
-      {!all && !wide && (
+    <section className={`stt${all || libView ? " stt-all-view" : ""}${wide ? " stt-compare-view" : ""}`}>
+      {!wide && <Files files={files} selected={h.file} best={best} busy={!!busy} speakers={lib.length} onOpen={open} onAll={() => go({ file: "all", row: undefined, view: undefined, v: undefined }, true)} onLibrary={() => go({ file: "library", row: undefined, view: undefined, v: undefined }, true)} onUpload={upload} onDelete={deleteFile} onRefresh={() => void (setError(undefined), loadFiles(), loadSetups(), loadLib(), fileId && loadDetail(fileId))} />}
+      {!all && !libView && !wide && (
         <div className="stt-col">
           {detail ? (
             <History
@@ -443,6 +510,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
               ticked={ticked}
               run={{ busy, startedAt, error: runError }}
               newRun={newRun}
+              lib={lib}
               onNewRun={setNewRun}
               onSelect={select}
               onTick={tickVersion}
@@ -458,6 +526,11 @@ export default function Stt({ model }: { model: ModelConfig }) {
       <div className="stt-work">
         {all ? (
           <AllFiles setups={setups} />
+        ) : libView ? (
+          <>
+            <Status error={error} retry={retry} />
+            <SpeakerLibrary lib={lib} playing={playingSample} onRename={renameSpeaker} onDeleteSpeaker={deleteSpeaker} onDeleteSample={deleteSample} onPlay={(s, x) => void playSample(s, x)} onOpenFile={open} />
+          </>
         ) : cmp && detail ? (
           <>
             <Status error={error} retry={retry} />
@@ -466,8 +539,8 @@ export default function Stt({ model }: { model: ModelConfig }) {
               versions={versions}
               a={cmpA}
               b={cmpB}
-              va={cmpA !== "ref" ? full[cmpA] : undefined}
-              vb={full[cmpB]}
+              va={cmpA !== "ref" ? named(full[cmpA]) : undefined}
+              vb={named(full[cmpB])}
               playing={playingTurn?.turn === -1 ? playingTurn.version : undefined}
               onAB={(a, b) => go({ a, b })}
               onBack={() => go({ row: cmpB || undefined, view: undefined, v: undefined })}
@@ -484,7 +557,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
               text={refText}
               language={refLang}
               saved={reference}
-              version={working ? full[working] : undefined}
+              version={named(working ? full[working] : undefined)}
               playing={playingTurn?.turn === -1 ? playingTurn.version : undefined}
               onText={setRefText}
               onLanguage={setRefLang}
@@ -544,6 +617,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
                       onSeek={(s) => void seek(s)}
                       onNames={(n) => saveNames(v.id, n)}
                       onRenameLink={() => go({ row: "ref", view: "speakers", v: v.id })}
+                      onSaveSample={v.settings.diarization ? (turn) => setSampleTurn({ ...turn, version: v.id }) : undefined}
                     />
                   ))}
                 </div>
@@ -558,7 +632,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
             {view === "speakers" && reference && (
               <Speakers
                 reference={reference}
-                version={working ? full[working] : undefined}
+                version={named(working ? full[working] : undefined)}
                 score={working ? scores[working] : undefined}
                 onRenameRef={renameRef}
                 onSaveNames={(n) => (working ? saveNames(working, n) : Promise.resolve())}
@@ -569,6 +643,17 @@ export default function Stt({ model }: { model: ModelConfig }) {
         )}
       </div>
       {ask && <Confirm ask={ask} onClose={() => setAsk(undefined)} />}
+      {sampleTurn && (
+        <SampleDialog
+          lib={lib}
+          turn={sampleTurn}
+          playing={playingTurn?.version === "sample"}
+          onPlay={(s, e) => playRange("sample", s, e)}
+          onSave={saveSample}
+          onClose={() => (setSampleTurn(undefined), playingTurn?.version === "sample" && audio.current?.pause())}
+        />
+      )}
+      <audio ref={sampleAudio} hidden onPause={() => setPlayingSample(undefined)} onEnded={() => setPlayingSample(undefined)} />
       <audio
         ref={audio}
         hidden

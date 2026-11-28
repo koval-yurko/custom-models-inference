@@ -110,7 +110,21 @@ button.danger:disabled { opacity: .6; }
 .stt-tabs button.active { background: var(--accent); color: white; border-color: var(--accent); }
 .stt-player { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: Canvas; }
 .stt-player input[type="range"] { flex: 1; padding: 0; }
-.transcript .turn { display: grid; grid-template-columns: auto 72px 1fr; gap: 6px; align-items: baseline; margin: 2px 0; }
+.transcript .turn { display: grid; grid-template-columns: auto 72px 1fr auto; gap: 6px; align-items: baseline; margin: 2px 0; }
+/* Speaker library: the ＋ of a turn is faint until hover or focus, so the transcript stays calm. */
+.stt-addsample { padding: 0 6px; opacity: 0.35; }
+.transcript .turn:hover .stt-addsample, .stt-addsample:focus-visible { opacity: 1; }
+.stt-library h2 { font-size: 1rem; margin: 0 0 6px; }
+.stt-library .stt-libspeaker { display: block; cursor: default; margin: 8px 0; }
+.stt-library .stt-libspeaker input { width: 180px; padding: 2px 6px; }
+.stt-library .stt-del { position: static; opacity: .75; } /* a page for deletes: the buttons always show */
+.stt-sample label { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; }
+.stt-sample input[type="number"] { width: 90px; }
+.stt-sample .row { align-items: flex-end; gap: 8px; }
+.stt-sample-text { max-width: 420px; }
+.stt-libpick { display: flex; flex-direction: column; gap: 2px; }
+.stt-libpick label.inline { display: block; }
+.warn { color: #92400e; }
 .transcript button.time { font-variant-numeric: tabular-nums; }
 .stt-pane-title { font-size: .7rem; font-weight: 600; text-transform: uppercase; opacity: .65; margin-bottom: 4px; }
 .stt-scorecards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }

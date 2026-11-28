@@ -11,6 +11,7 @@ locals {
     IMAGE_TAG    = var.image_tag                        # stored in each version: which GPU image made it
     TARGET       = module.model.proxy_url
     PLATFORMS    = join(",", module.model.serving_platforms) # a path prefix picks one; no prefix: the first
+    DIARIZATION  = local.diarization_model                   # the cache key of the speaker sample embeddings
   }
 }
 
@@ -54,15 +55,16 @@ resource "google_storage_bucket_iam_member" "stt_api_read" {
 
 # Speaker names and the reference change, and the UI deletes files, versions and references, so the SA may replace
 # and delete objects under files/. The code replaces only *.names.json and reference.json (stt_api/gcp.py write).
+# The speaker library (speakers/) renames speakers, caches sample embeddings and deletes samples and speakers.
 # The condition needs uniform bucket-level access (infra/core main.tf sets it).
 resource "google_storage_bucket_iam_member" "stt_api_names" {
   bucket = local.audio_bucket
   role   = "roles/storage.objectUser"
   member = "serviceAccount:${module.stt_api.service_account_email}"
   condition {
-    title       = "files-only"
-    description = "Replace and delete only the objects under files/"
-    expression  = "resource.name.startsWith(\"projects/_/buckets/${local.audio_bucket}/objects/files/\")"
+    title       = "files-and-speakers"
+    description = "Replace and delete only the objects under files/ and speakers/"
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${local.audio_bucket}/objects/files/\") || resource.name.startsWith(\"projects/_/buckets/${local.audio_bucket}/objects/speakers/\")"
   }
 }
 

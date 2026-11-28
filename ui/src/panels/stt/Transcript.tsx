@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { COLORS, clock, groupTurns, namesBody, nearestTurn, speakerName, vtime, words, type Names, type Version } from "./lib";
+import { COLORS, KNOWN, clock, groupTurns, namesBody, nearestTurn, speakerName, vtime, words, type Names, type Version } from "./lib";
 
 interface Props {
   v: Version;
@@ -12,13 +12,14 @@ interface Props {
   onSeek: (t: number) => void;
   onNames: (n: Names) => Promise<void>;
   onRenameLink: () => void;
+  onSaveSample?: (turn: { start: number; end: number; label: string; name: string; text: string }) => void;
 }
 
 /** The turns of 1 version: ▶, start time (click to seek), speaker and text. The turn at the audio time has a highlight. */
-export default function Transcript({ v, time, active, playingTurn, follow, editNames, onPlayTurn, onSeek, onNames, onRenameLink }: Props) {
+export default function Transcript({ v, time, active, playingTurn, follow, editNames, onPlayTurn, onSeek, onNames, onRenameLink, onSaveSample }: Props) {
   const groups = groupTurns(words(v));
   const speakers = [...new Set(groups.map((g) => g.speaker))];
-  const labels = speakers.filter(Boolean);
+  const labels = speakers.filter((s) => s && !s.startsWith(KNOWN)); // a known speaker has its name in the library
   const [draft, setDraft] = useState<Names>(v.names ?? {});
   const [saving, setSaving] = useState(false);
   useEffect(() => setDraft(v.names ?? {}), [v.names]);
@@ -62,8 +63,22 @@ export default function Transcript({ v, time, active, playingTurn, follow, editN
             {clock(g.start)}
           </button>
           <span>
-            <span style={{ color: color(g.speaker), fontWeight: 600 }}>{speakerName(v.names, g.speaker)}</span> {g.text}
+            <span style={{ color: color(g.speaker), fontWeight: 600 }} title={g.speaker.startsWith(KNOWN) ? "known speaker (Speaker library)" : undefined}>
+              {g.speaker.startsWith(KNOWN) ? "🗣 " : ""}
+              {speakerName(v.names, g.speaker)}
+            </span>{" "}
+            {g.text}
           </span>
+          {onSaveSample && g.speaker && (
+            <button
+              className="stt-addsample"
+              aria-label={`Save turn ${i + 1} as speaker sample`}
+              title="Save as speaker sample"
+              onClick={() => onSaveSample({ start: parseFloat(g.start), end: parseFloat(g.end), label: g.speaker, name: speakerName(v.names, g.speaker), text: g.text })}
+            >
+              ＋
+            </button>
+          )}
         </div>
       ))}
     </div>

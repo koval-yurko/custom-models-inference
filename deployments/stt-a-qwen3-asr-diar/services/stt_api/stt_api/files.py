@@ -37,6 +37,11 @@ def answer(bucket, file_id, mime, size, url):
             "file_uri": f"gs://{bucket}/files/{file_id}/audio", "expires_in": EXPIRES}
 
 
+def error(message, code=400):
+    status = {400: "INVALID_ARGUMENT", 404: "NOT_FOUND"}.get(code, "INTERNAL")
+    return {"error": {"code": code, "message": message, "status": status}}
+
+
 def iso(now):
     return now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -45,8 +50,20 @@ def new_version_id(now, rand):
     return f"{now.strftime('%Y%m%dT%H%M%SZ')}-{rand}"
 
 
-def gpu_request(file_uri, body):
-    """Body of POST /transcribe -> (GPU request body, settings to store)."""
+def check_speakers(body):
+    """The library part of POST /transcribe -> (speaker ids or None for all, use the library, num_speakers or None).
+    speakers: true (default: the whole library), false, or a list of speaker ids (a subset, for a big library)."""
+    pick, n = body.get("speakers", True), body.get("num_speakers")
+    if not (isinstance(pick, bool) or (isinstance(pick, list) and all(isinstance(x, str) and ID_RE.match(x)
+                                                                     for x in pick))):
+        raise ValueError("speakers must be true, false or a list of speaker ids")
+    if n is not None and (type(n) is not int or not 1 <= n <= 8):
+        raise ValueError("num_speakers must be an integer from 1 to 8")
+    return (pick if isinstance(pick, list) else None), pick is not False, n
+
+
+def gpu_request(file_uri, body, known=None, embedding_model=""):
+    """Body of POST /transcribe -> (GPU request body, settings to store). known: the known_speakers list (speakers.py)."""
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     codes, diarize = body.get("language_codes", []), body.get("diarization", False)
@@ -55,14 +72,21 @@ def gpu_request(file_uri, body):
     if not isinstance(diarize, bool):
         raise ValueError("diarization must be true or false")
     _text(body.get("label", ""), "label", False)
+    _, _, n = check_speakers(body)
     mode = {"type": "verbatim", "timestamp_granularities": ["word"]}
     if diarize:
         mode["diarization_mode"] = "speaker"
     tc = {"mode": mode}
     if codes:
         tc["language_codes"] = codes
+    settings = {"language_codes": codes, "diarization": diarize}
+    if diarize and n:
+        tc["num_speakers"] = settings["num_speakers"] = n
+    if diarize and known:
+        tc["known_speakers"], tc["embedding_model"] = known, embedding_model
+        settings["known_speakers"] = [{"id": k["id"], "samples": [s["id"] for s in k["samples"]]} for k in known]
     return ({"input": [{"type": "file", "file_uri": file_uri}], "generation_config": {"transcription_config": tc}},
-            {"language_codes": codes, "diarization": diarize})
+            settings)
 
 
 def summary(version):

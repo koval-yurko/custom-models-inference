@@ -4,8 +4,9 @@ from __future__ import annotations
 import base64
 import binascii
 import math
+import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -24,6 +25,8 @@ MERGE_GAP = 1.0
 MIN_TURN = 0.2
 MAX_TURN = 180.0  # aligner limit of qwen-asr (MAX_FORCE_ALIGN_INPUT_SECONDS)
 MODEL = "qwen3-asr-diar"
+MAX_KNOWN, MAX_SAMPLES = 100, 10  # speakers per request, samples per speaker (the STT API service has the same limits)
+ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 GCS_HOST = "storage.googleapis.com"  # signed URLs of the STT API service (no GCP credentials on Runpod)
 
 # /models is read-only in the Vertex AI container, so the weights from GCS go to the writable local disk.
@@ -45,12 +48,27 @@ class BadRequest(Exception):
 
 
 @dataclass
+class Sample:
+    id: str
+    uri: str | None  # a signed https:// URL of the WAV clip in the audio bucket, when no embedding is cached
+    embedding: str | None  # base64 float32 (speakers.to_b64), cached by the STT API service
+
+
+@dataclass
+class KnownSpeaker:
+    id: str
+    samples: list[Sample]
+
+
+@dataclass
 class Job:
     data: bytes | None
     uri: str | None  # gs://<bucket>/<name> (Vertex AI only) or a signed https://storage.googleapis.com/<bucket>/<name> URL
     language: str | None
     diarize: bool
     words: bool
+    known: list[KnownSpeaker] = field(default_factory=list)
+    num_speakers: int | None = None
 
 
 @dataclass
@@ -111,7 +129,36 @@ def _audio(item: dict, audio_bucket: str, max_bytes: int) -> tuple[bytes | None,
     return None, uri
 
 
-def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000) -> Job:
+def _known(items, audio_bucket: str, embedding_model, own_model: str) -> list[KnownSpeaker]:
+    """known_speakers: [{"id", "samples": [{"id", "uri"} | {"id", "embedding"}]}] (an extension of the contract)."""
+    if items is None:
+        return []
+    if not isinstance(items, list) or len(items) > MAX_KNOWN:
+        raise BadRequest(f"known_speakers must be a list of at most {MAX_KNOWN} speakers")
+    if any(isinstance(k, dict) and any(isinstance(x, dict) and x.get("embedding") for x in k.get("samples") or [])
+           for k in items) and embedding_model != own_model:
+        # A cached vector of another embedding model is in another space: the cosine is noise.
+        raise BadRequest(f"embedding_model {embedding_model!r} is not the model of this service ({own_model!r})")
+    out = []
+    for k in items:
+        samples = k.get("samples") if isinstance(k, dict) else None
+        if not isinstance(k, dict) or not ID_RE.match(str(k.get("id"))) or not isinstance(samples, list) \
+                or not 1 <= len(samples) <= MAX_SAMPLES:
+            raise BadRequest(f"each known speaker needs a uuid id and 1 to {MAX_SAMPLES} samples")
+        got = []
+        for x in samples:
+            if not isinstance(x, dict) or not ID_RE.match(str(x.get("id"))):
+                raise BadRequest("each sample needs a uuid id")
+            if isinstance(x.get("embedding"), str) and x["embedding"]:
+                got.append(Sample(x["id"], None, x["embedding"]))
+            else:
+                _, uri = _audio({"uri": x.get("uri")}, audio_bucket, 0)
+                got.append(Sample(x["id"], uri, None))
+        out.append(KnownSpeaker(k["id"], got))
+    return out
+
+
+def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000, own_model: str = "") -> Job:
     if not isinstance(body, dict):
         raise BadRequest("body must be a JSON object")
     items = body.get("input")
@@ -138,8 +185,13 @@ def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000) ->
         raise BadRequest("timestamp_granularities must be a list")
     if kind == "smart" and (mode.get("diarization_mode") or grans):
         raise BadRequest("smart mode does not support diarization_mode or timestamp_granularities; use verbatim")
+    n = tc.get("num_speakers")
+    if n is not None and (type(n) is not int or not 1 <= n <= 8):
+        raise BadRequest("num_speakers must be an integer from 1 to 8")
     return Job(data=data, uri=uri, language=_language(tc.get("language_codes")),
-               diarize=mode.get("diarization_mode") == "speaker", words="word" in grans)
+               diarize=mode.get("diarization_mode") == "speaker", words="word" in grans,
+               known=_known(tc.get("known_speakers"), audio_bucket, tc.get("embedding_model"), own_model),
+               num_speakers=n)
 
 
 def check_duration(seconds: float, limit: float = 1800.0) -> None:
@@ -186,10 +238,16 @@ def estimate_words(text: str, start: float, end: float) -> list[Word]:
 
 
 def label_speakers(turns: list[Turn]) -> dict[str, str]:
+    """Pyannote labels -> spk_<n> in order of the first turn. A known speaker (known:<id>) keeps its label."""
     labels: dict[str, str] = {}
+    n = 0
     for t in sorted(turns, key=lambda t: t.start):
         if t.speaker is not None and t.speaker not in labels:
-            labels[t.speaker] = f"spk_{len(labels) + 1}"
+            if t.speaker.startswith("known:"):
+                labels[t.speaker] = t.speaker
+            else:
+                n += 1
+                labels[t.speaker] = f"spk_{n}"
     return labels
 
 

@@ -1,6 +1,7 @@
 """The main work of STT-A: decode the audio, find the speaker turns, transcribe each turn, time each word.
 
-Pyannote finds the turns first. Qwen3-ASR transcribes each turn, and each word gets the speaker of its turn.
+Pyannote finds the turns first. With known speakers (the speaker library), speakers.py names the clusters and fixes
+turns. Qwen3-ASR transcribes each turn, and each word gets the speaker of its turn.
 The aligner times the words in its 11 languages; other languages get estimated times. The rules (turns, request,
 answer) are in logic.py; the 3 real models are in models.py. Spec: docs/specs/2026-11-21-stt-a-design.md.
 """
@@ -13,6 +14,7 @@ from typing import Protocol
 
 import numpy as np
 
+from speech_engine import speakers
 from speech_engine.logic import (
     ALIGNER_LANGS, LANGS, BadRequest, Job, Turn, Word, build_response, check_duration, estimate_words,
     label_speakers, longest_clip, make_turns,
@@ -23,7 +25,9 @@ NAMES = frozenset(LANGS.values())
 
 
 class Models(Protocol):
-    def diarize(self, audio: np.ndarray, sr: int) -> list[tuple[float, float, str]]: ...
+    def diarize(self, audio: np.ndarray, sr: int, num_speakers: int | None = None
+                ) -> tuple[list[tuple[float, float, str]], dict[str, np.ndarray]]: ...  # (segments, label -> embedding)
+    def embed(self, clips: list[np.ndarray], sr: int) -> list[np.ndarray]: ...
     def transcribe(self, clips: list[np.ndarray], sr: int, language: str | None) -> list[tuple[str, str]]: ...
     def align(self, clip: np.ndarray, sr: int, text: str, language: str) -> list[Word]: ...
     def read_audio(self, uri: str) -> bytes: ...
@@ -64,13 +68,66 @@ def _word_times(m: Models, turn: Turn, clip: np.ndarray, sr: int, text: str, lan
     return estimate_words(text, turn.start, turn.end)
 
 
+def _sample_vectors(m: Models, job: Job, sr: int) -> tuple[dict[str, np.ndarray], dict[str, str], list[str]]:
+    """-> (speaker id -> centroid, sample id -> new embedding (base64, for the cache), ids of samples that failed)."""
+    vectors: dict[str, list[np.ndarray]] = {k.id: [] for k in job.known}
+    todo, failed = [], []
+    for k in job.known:
+        for x in k.samples:
+            try:
+                if x.embedding:
+                    vectors[k.id].append(speakers.from_b64(x.embedding))
+                else:
+                    clip, _ = decode(m.read_audio(x.uri), speakers.SAMPLE_MAX)
+                    todo.append((k.id, x.id, clip))
+            except Exception:  # noqa: BLE001 - a deleted or expired sample must not stop the transcription
+                traceback.print_exc()
+                failed.append(x.id)
+    new = {}
+    if todo:
+        for (kid, sid, _), v in zip(todo, m.embed([c for _, _, c in todo], sr)):
+            vectors[kid].append(v)
+            new[sid] = speakers.to_b64(v)
+    centroids = {k: c for k, c in ((k, speakers.centroid(vs)) for k, vs in vectors.items()) if c is not None}
+    return centroids, new, failed
+
+
+def _identify(m: Models, job: Job, audio: np.ndarray, sr: int, turns: list[Turn],
+              clusters: dict[str, np.ndarray]) -> dict:
+    """Rename and move turns in place. -> speaker_match (for the answer: no audio, only ids and numbers)."""
+    known, new, failed = _sample_vectors(m, job, sr)
+    mapping, info = speakers.assign(clusters, known)
+    for t in turns:
+        if t.speaker in mapping:
+            t.speaker = speakers.KNOWN + mapping[t.speaker]
+    # The speakers of this file: the matched known speakers and the clusters left without a name. A known speaker uses
+    # its clusters of this file, not its library centroid: voices of 1 recording (same mic, same room) match better.
+    cents = {speakers.KNOWN + s: speakers.centroid([clusters[c] for c, m in mapping.items() if m == s])
+             for s in set(mapping.values())}
+    cents.update({c: u for c, u in ((c, speakers._unit(v)) for c, v in clusters.items() if c not in mapping)
+                  if u is not None})
+    long = [i for i, t in enumerate(turns) if t.end - t.start >= speakers.TURN_MIN]
+    vecs: list[np.ndarray | None] = [None] * len(turns)
+    if long and len(cents) > 1:
+        clips = [_cut(audio, sr, turns[i].start, min(turns[i].end, turns[i].start + speakers.TURN_MAX)) for i in long]
+        for i, v in zip(long, m.embed(clips, sr)):
+            vecs[i] = v
+    labels = speakers.reassign([t.speaker for t in turns], vecs, cents)
+    moved = sum(a != t.speaker for a, t in zip(labels, turns))
+    for t, label in zip(turns, labels):
+        t.speaker = label
+    return {"clusters": info, "moved_turns": moved, "sample_embeddings": new, "failed_samples": failed}
+
+
 def transcribe(m: Models, job: Job) -> dict:
     audio, sr = decode(job.data if job.data is not None else m.read_audio(job.uri))
     total = len(audio) / sr
     check_duration(total)
-    turns = make_turns(m.diarize(audio, sr) if job.diarize else [], total, job.diarize)
+    segments, clusters = m.diarize(audio, sr, job.num_speakers) if job.diarize else ([], {})
+    turns = make_turns(segments, total, job.diarize)
     if not turns:
         return {**build_response([], [], [], {}, job), "audio_seconds": round(total, 3)}
+    match = _identify(m, job, audio, sr, turns, clusters) if job.diarize and job.known else None
     language = job.language
     if language is None:  # detect 1 time: short turns detect badly
         start, end = longest_clip(turns)
@@ -83,4 +140,11 @@ def transcribe(m: Models, job: Job) -> dict:
                  for t, c, text, (_, lang) in zip(turns, clips, texts, results)]
     else:
         words = [[] for _ in turns]
-    return {**build_response(turns, texts, words, label_speakers(turns), job), "audio_seconds": round(total, 3)}
+    out = {**build_response(turns, texts, words, label_speakers(turns), job), "audio_seconds": round(total, 3)}
+    if match is not None:
+        # The cluster ids of Pyannote become the labels of the answer, so the numbers can be read next to the transcript.
+        labels = label_speakers(turns)
+        for row in match["clusters"]:
+            row["label"] = speakers.KNOWN + row["speaker"] if row["speaker"] else labels.get(row["cluster"])
+        out["speaker_match"] = match
+    return out

@@ -71,7 +71,7 @@ output "gateway_address" {
 }
 
 output "stt_api_url" {
-  description = "STT API service URL (private). The gateway paths /v1beta/uploads, /v1beta/files... and /v1beta/scores call it."
+  description = "STT API service URL (private). The gateway paths /v1beta/uploads, /v1beta/files..., /v1beta/scores and /v1beta/speakers... call it."
   value       = module.stt_api.url
 }
 

@@ -3,7 +3,8 @@ contract, in a Vertex AI custom container or a Runpod worker (the same image). T
 
 Routes (Vertex AI: through :rawPredict, predict_route; Runpod: the load balancing endpoint):
   GET  /health                while the 3 models load: 503 (Vertex AI) or 204 (Runpod), then 200
-  POST /v1beta/interactions   Gemini Interactions body -> output_text + word_info annotations
+  POST /v1beta/interactions   Gemini Interactions body -> output_text + word_info annotations. Extensions in
+                              transcription_config: known_speakers, embedding_model, num_speakers (speaker library)
 
 Run with 1 process only: each process loads all 3 models. Spec: docs/specs/2026-11-21-stt-a-design.md.
 """
@@ -106,7 +107,7 @@ def create_app(load: Callable[[], Models], audio_bucket: str) -> FastAPI:
         except ValueError as e:
             return JSONResponse(error_body(f"body is not valid JSON: {e}"), status_code=400)
         try:
-            job = parse_request(body, audio_bucket)
+            job = parse_request(body, audio_bucket, own_model=SETUP["diarization"])
             async with lock:
                 return {**await asyncio.to_thread(transcribe, m, job),
                         "setup": {**SETUP, "gpu": getattr(m, "gpu", "")}}

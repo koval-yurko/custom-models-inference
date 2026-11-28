@@ -63,10 +63,11 @@ resource "google_storage_bucket" "stt_audio" {
   # Stored audio and transcript versions are kept forever (STT-A history). A destroy must not delete them.
   force_destroy = false
 
-  # The browser sends the file straight to the signed URL.
+  # The browser sends the file straight to the signed URL. GET: the UI reads the audio to cut a speaker sample (the
+  # signed GET URL; an <audio> element needs no CORS, a fetch does).
   cors {
     origin          = ["*"]
-    method          = ["PUT"]
+    method          = ["GET", "PUT"]
     response_header = ["Content-Type", "x-goog-content-length-range"]
     max_age_seconds = 600
   }

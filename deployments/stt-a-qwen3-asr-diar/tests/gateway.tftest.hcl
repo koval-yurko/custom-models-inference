@@ -43,7 +43,7 @@ run "gateway_requires_api_key" {
   }
   assert {
     condition = toset(keys(module.model.openapi.paths)) == toset(flatten([for prefix in concat([""], [for p in module.model.serving_platforms : "/${p}"]) : [
-      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/uploads"] : "${prefix}${p}"
+      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads"] : "${prefix}${p}"
     ]]))
     error_message = "the gateway exposes the interactions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml (/health stays private)"
   }

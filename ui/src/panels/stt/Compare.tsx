@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { compare, refSide, samples, versionSide, type Cell, type Row, type Seg } from "./align";
-import { COLORS, clock, speakerName, vtime, words, type Names, type Reference, type Summary, type Version } from "./lib";
+import { COLORS, KNOWN, clock, namesBody, speakerName, vtime, words, type Names, type Reference, type Summary, type Version } from "./lib";
 
 interface Props {
   reference?: Reference;
@@ -98,7 +98,7 @@ export default function Compare({ reference, versions, a, b, va, vb, playing, on
   });
 
   const openBox = (side: Side, speaker: string, el: HTMLElement) => {
-    if (!speaker) return;
+    if (!speaker || (speaker.startsWith(KNOWN) && !(side === "a" && a === "ref"))) return; // known: rename in the library
     const r = el.getBoundingClientRect();
     setName(side === "a" ? (a === "ref" ? speaker : (va?.names?.[speaker] ?? "")) : (vb?.names?.[speaker] ?? ""));
     setBoxError(undefined);
@@ -111,7 +111,7 @@ export default function Compare({ reference, versions, a, b, va, vb, playing, on
       if (box.side === "a" && a === "ref") await onRenameRef([[box.speaker, name.trim()]]);
       else {
         const v = box.side === "a" ? va : vb;
-        if (v) await onSaveNames(v.id, { ...(v.names ?? {}), [box.speaker]: name.trim() });
+        if (v) await onSaveNames(v.id, namesBody({ ...(v.names ?? {}), [box.speaker]: name.trim() }));
       }
       setBox(undefined);
     } catch (e) {

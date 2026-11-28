@@ -40,6 +40,9 @@ locals {
   model_dir = "stt-a-qwen3-asr-diar"
   # Made by infra/core (main.tf). Large audio goes there through the STT API service (stt_api.tf).
   audio_bucket = "${var.project_id}-stt-audio"
+  # The Pyannote pipeline: the setup record of the GPU service, and the model of the speaker sample embeddings that
+  # the STT API service caches (a cached vector of another model is not used).
+  diarization_model = "pyannote/speaker-diarization-community-1"
   # Gateway ID and API ID. The API itself and the shared API key are in infra/core/gateways.tf (local.gateway_apis).
   gateway_id = "stt-a-qwen3-asr-diar"
 
@@ -56,6 +59,12 @@ locals {
     "/v1beta/files/{id}/versions/{version_id}/names" = ["put"]
     "/v1beta/files/{id}/versions/{version_id}/score" = ["get"]
     "/v1beta/scores"                                 = ["get"]
+    # The speaker library (stt_api/speakers.py).
+    "/v1beta/speakers"                                = ["get", "post"]
+    "/v1beta/speakers/{id}"                           = ["put", "delete"]
+    "/v1beta/speakers/{id}/samples"                   = ["post"]
+    "/v1beta/speakers/{id}/samples/{sample_id}"       = ["delete"]
+    "/v1beta/speakers/{id}/samples/{sample_id}/audio" = ["get"]
   }
   long_paths = ["/v1beta/files/{id}/transcribe", "/v1beta/scores"]
 }
@@ -86,7 +95,7 @@ module "model" {
       # adapter adds SETUP_PLATFORM; the answer adds the GPU name.
       SETUP_ASR         = "Qwen3-ASR-1.7B"
       SETUP_ALIGNER     = "Qwen3-ForcedAligner-0.6B"
-      SETUP_DIARIZATION = "pyannote/speaker-diarization-community-1"
+      SETUP_DIARIZATION = local.diarization_model
       SETUP_IMAGE_TAG   = var.image_tag
     }
     port         = 8080

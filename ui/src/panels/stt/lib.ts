@@ -8,7 +8,7 @@ export interface WordInfo {
 }
 export interface FileRow { id: string; name: string; mime_type: string; size_bytes: number; created: string; versions: number; latest: string | null; reference?: boolean }
 export interface Setup { asr: string; aligner: string; diarization: string; image_tag: string }
-export interface Summary { id: string; created: string; label: string; image_tag: string; run_seconds: number; settings: { language_codes: string[]; diarization: boolean }; setup?: Setup | null; text_chars: number; speakers: number }
+export interface Summary { id: string; created: string; label: string; image_tag: string; run_seconds: number; settings: { language_codes: string[]; diarization: boolean; num_speakers?: number; known_speakers?: { id: string; samples: string[] }[] }; setup?: Setup | null; text_chars: number; speakers: number }
 export interface RefTurn { speaker: string; text: string; start?: string | number; end?: string | number }
 export interface Reference { language: string; turns: RefTurn[] }
 export interface Score { setup: string; wer: number; cpwer: number; der: { der: number; missed: number; false_alarm: number; confusion: number } | null; mapping: Record<string, string>; ref_speakers: number; hyp_speakers: number; speed: number | null }
@@ -44,11 +44,15 @@ export function clock(offset: string): string {
   return [t / 3600, (t / 60) % 60, t % 60].map((n) => String(Math.floor(n)).padStart(2, "0")).join(":");
 }
 
+/** A sample range for the Speaker library: the start as clock() shows it, the end rounded (0 to 4.9 s -> "00:00:00 – 00:00:05"). */
+export const rangeLabel = (start: number, end: number) => `${clock(String(start))} – ${clock(String(Math.round(end)))}`;
+
 /** The given name of a speaker label, else the label. Words without a speaker show as "text". */
 export const speakerName = (names: Names | undefined, speaker: string) => names?.[speaker] || speaker || "text";
 
-/** Draft names -> the PUT body: trimmed, empty names left out (the label shows again). */
-export const namesBody = (draft: Names): Names => Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+/** Draft names -> the PUT body: trimmed, empty names left out (the label shows again). Only spk_<n> labels: a known
+ *  speaker (known:<id>) has its name in the speaker library. */
+export const namesBody = (draft: Names): Names => Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && /^spk_\d{1,2}$/.test(k)));
 
 /** Seconds -> "00:01:02.5", the time format of a reference. */
 export function refTime(sec: number): string {
@@ -206,3 +210,45 @@ export function insertTurn(turns: RefTurn[], i: number): RefTurn[] {
   const t: RefTurn = { speaker: x?.speaker ?? turns[0]?.speaker ?? "Speaker 1", text: "", ...(x?.end !== undefined ? { start: x.end, end: x.end } : {}) };
   return [...turns.slice(0, i + 1), t, ...turns.slice(i + 1)];
 }
+
+// --- speaker library (GET /v1beta/speakers; design: docs/specs/2026-11-28-stt-speaker-library-design.md) ---
+export interface LibSample { id: string; file_id: string; file_name: string; version_id: string; start: number; end: number; seconds: number; created: string }
+export interface LibSpeaker { id: string; name: string; created: string; samples: LibSample[] }
+export const KNOWN = "known:"; // the GPU service labels a known speaker known:<speaker id>
+export const SAMPLE_MIN = 1, SAMPLE_GOOD = 3, SAMPLE_MAX = 30, SAMPLE_RATE = 16000;
+
+/** The library as names for the version labels: {"known:<id>": "Alice"}. A deleted speaker shows as "deleted speaker". */
+export const libNames = (lib: LibSpeaker[], labels: string[] = []): Names => ({
+  ...Object.fromEntries(labels.filter((l) => l.startsWith(KNOWN)).map((l) => [l, "deleted speaker"])),
+  ...Object.fromEntries(lib.map((s) => [KNOWN + s.id, s.name])),
+});
+
+/** A version with the library names added (its own spk_<n> names win), so every view shows the known names. */
+export function withLibNames<T extends { names?: Names; response: Version["response"] }>(v: T, lib: LibSpeaker[]): T {
+  const labels = [...new Set(words(v as unknown as Version).map((w) => w.speaker ?? ""))];
+  return labels.some((l) => l.startsWith(KNOWN)) ? { ...v, names: { ...libNames(lib, labels), ...v.names } } : v;
+}
+
+/** The sample range of a turn: the turn, cut to SAMPLE_MAX seconds. */
+export const sampleRange = (start: number, end: number): [number, number] => [start, Math.min(end, start + SAMPLE_MAX)];
+
+/** Float samples (-1..1) -> 16-bit PCM bytes, for wavFromPcm. */
+export function floatToPcm16(x: Float32Array): Uint8Array {
+  const out = new DataView(new ArrayBuffer(x.length * 2));
+  x.forEach((v, i) => out.setInt16(i * 2, Math.round(Math.max(-1, Math.min(1, v)) * 32767), true));
+  return new Uint8Array(out.buffer);
+}
+
+/** Channels of a decoded buffer -> 1 mono channel (the mean). */
+export function mixDown(channels: Float32Array[]): Float32Array {
+  if (channels.length === 1) return channels[0];
+  const out = new Float32Array(channels[0].length);
+  for (const c of channels) c.forEach((v, i) => (out[i] += v / channels.length));
+  return out;
+}
+
+/** The library speaker with this name (case and outer spaces ignored), if any. */
+export const byName = (lib: LibSpeaker[], name: string) => {
+  const n = name.trim().toLowerCase();
+  return n ? lib.find((s) => s.name.toLowerCase() === n) : undefined;
+};

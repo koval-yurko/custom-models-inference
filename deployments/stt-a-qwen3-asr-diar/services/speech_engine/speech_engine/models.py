@@ -50,11 +50,23 @@ class RealModels:
         self.pipeline = Pipeline.from_pretrained(str(root / "pyannote"))
         self.pipeline.to(torch.device("cuda"))
 
-    def diarize(self, audio: np.ndarray, sr: int) -> list[tuple[float, float, str]]:
-        out = self.pipeline({"waveform": self.torch.from_numpy(audio).unsqueeze(0), "sample_rate": sr},
-                            max_speakers=8)
-        return [(seg.start, seg.end, spk)
-                for seg, _, spk in out.exclusive_speaker_diarization.itertracks(yield_label=True)]
+    def diarize(self, audio: np.ndarray, sr: int, num_speakers: int | None = None
+                ) -> tuple[list[tuple[float, float, str]], dict[str, np.ndarray]]:
+        hint = {"num_speakers": num_speakers} if num_speakers else {"max_speakers": 8}
+        out = self.pipeline({"waveform": self.torch.from_numpy(audio).unsqueeze(0), "sample_rate": sr}, **hint)
+        segments = [(seg.start, seg.end, spk)
+                    for seg, _, spk in out.exclusive_speaker_diarization.itertracks(yield_label=True)]
+        # 1 centroid per speaker, in speaker_diarization.labels() order (DiarizeOutput of pyannote.audio 4.1.1).
+        emb = out.speaker_embeddings
+        labels = out.speaker_diarization.labels()
+        return segments, ({} if emb is None else {spk: emb[i] for i, spk in enumerate(labels) if i < len(emb)})
+
+    def embed(self, clips: list[np.ndarray], sr: int) -> list[np.ndarray]:
+        """1 speaker embedding per clip, with the embedding model inside the Pyannote pipeline, so the vectors are in the
+        space of the cluster centroids. shortcut: pipeline._embedding is private API of pyannote.audio 4.1.1 (pinned);
+        check it again on an upgrade. 1 clip per call: the clips have different lengths."""
+        return [self.pipeline._embedding(self.torch.from_numpy(np.ascontiguousarray(c)).reshape(1, 1, -1))[0]
+                for c in clips]
 
     def transcribe(self, clips: list[np.ndarray], sr: int, language: str | None) -> list[tuple[str, str]]:
         results = self.asr.transcribe(audio=[(c, sr) for c in clips], language=language)

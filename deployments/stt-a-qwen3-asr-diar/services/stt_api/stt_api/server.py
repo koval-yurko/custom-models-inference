@@ -70,5 +70,7 @@ def main():
              # TARGET: the CORS proxy URL. PLATFORMS: platform ids, the default first (stt_api.tf sets both).
              "image_tag": os.environ.get("IMAGE_TAG", ""), "target": os.environ["TARGET"].rstrip("/"),
              "platforms": os.environ["PLATFORMS"].split(","),
+             # The embedding model of the GPU service (its SETUP_DIARIZATION): cached sample embeddings are kept per model.
+             "diarization": os.environ.get("DIARIZATION", ""),
              "sign": sign_blob(os.environ["SA_EMAIL"])}
     ThreadingHTTPServer(("", int(os.environ.get("PORT", "8080"))), H).serve_forever()

@@ -16,6 +16,10 @@ except ValueError as e: print(json.dumps({"error": str(e)}))`;
 }
 const MOCK_SETUP = { asr: "mock-asr", aligner: "mock-aligner", diarization: "mock/diarization", image_tag: "mock" };
 const files = new Map(); // STT-A mock store: id -> {meta..., audio, versions}
+const speakers = new Map(); // speaker library: id -> {id, name, created, samples: [{...sample, audio}]}
+const notFound = (msg) => ({ error: { code: 404, message: msg, status: "NOT_FOUND" } });
+// The speakers that a run uses (services/stt_api/stt_api/speakers.py known_speakers): with samples, all or the subset.
+const runSpeakers = (j) => j.diarization && j.speakers !== false ? [...speakers.values()].filter((p) => p.samples.some((x) => x.audio) && (!Array.isArray(j.speakers) || j.speakers.includes(p.id))) : [];
 // A fixed 2-speaker answer in the speech engine shape (services/speech_engine/speech_engine/logic.py). run > 0 marks a saved version, so 2 versions differ.
 function gemini(j, run = 0) {
   const diar = j.generation_config?.transcription_config?.mode?.diarization_mode === "speaker";
@@ -39,6 +43,18 @@ http.createServer(async (req, res) => {
     const f = files.get(req.url.split("/")[2]); if (f) f.audio = Buffer.concat(chunks);
     console.log(new Date().toISOString(), req.method, req.url, `${n} bytes`, req.headers["content-type"]);
     res.writeHead(200, cors); return res.end();
+  }
+  if (req.method === "PUT" && req.url.startsWith("/mock-sample-upload/")) { // signed PUT of a speaker sample clip
+    const chunks = []; for await (const c of req) chunks.push(c);
+    const [, , sid, smp] = req.url.split("/"), x = speakers.get(sid)?.samples.find((y) => y.id === smp);
+    if (x) x.audio = Buffer.concat(chunks);
+    console.log(new Date().toISOString(), req.method, req.url, `${x?.audio?.length ?? 0} bytes`, req.headers["content-type"]);
+    res.writeHead(x ? 200 : 404, cors); return res.end();
+  }
+  if (req.method === "GET" && req.url.startsWith("/mock-sample-audio/")) { // signed GET of a speaker sample clip
+    const [, , sid, smp] = req.url.split("/"), x = speakers.get(sid)?.samples.find((y) => y.id === smp);
+    if (!x?.audio) { res.writeHead(404, cors); return res.end(); }
+    res.writeHead(200, { ...cors, "Content-Type": "audio/wav", "Content-Length": x.audio.length }); return res.end(x.audio);
   }
   if (req.method === "GET" && req.url.startsWith("/mock-audio/")) { // the signed GET URL of /v1beta/files/<id>/audio: no API key, like GCS
     const f = files.get(req.url.split("/")[2]);
@@ -99,6 +115,36 @@ http.createServer(async (req, res) => {
     const rows = [...files.values()].filter((f) => f.reference).flatMap((f) => f.versions.map((v) => ({ file_id: f.id, file_name: f.name, ...py("score", f.reference, v).ok })));
     return json(200, { rows, setups: py("summarize", rows).ok });
   }
+  const sp = req.url.match(/^\/v1beta\/speakers(?:\/([^/]+)(?:\/samples(?:\/([^/]+)(\/audio)?)?)?)?$/);
+  if (sp) { // the speaker library of the STT API service (speakers.py), kept in memory
+    const [, sid, smp, audio] = sp, p = speakers.get(sid), port = process.env.MOCK_PORT ?? 5181;
+    const pub = (x) => ({ ...x, samples: x.samples.filter((y) => y.audio).map(({ audio: _, ...y }) => y) });
+    const badName = (n) => typeof n !== "string" || !n.trim() || n.trim().length > 40;
+    if (!sid && req.method === "GET") return json(200, { speakers: [...speakers.values()].reverse().map(pub) });
+    if (!sid && req.method === "POST") {
+      if (badName(j.name)) return json(400, { error: { code: 400, message: "name must be a string of 1 to 40 chars", status: "INVALID_ARGUMENT" } });
+      const x = { id: crypto.randomUUID(), name: j.name.trim(), created: new Date().toISOString().slice(0, 19) + "Z", samples: [] };
+      speakers.set(x.id, x); return json(201, pub(x));
+    }
+    if (!p) return json(404, notFound("speaker not found"));
+    if (!smp && req.url.endsWith("/samples") && req.method === "POST") {
+      const f = files.get(j.file_id), len = j.end - j.start;
+      if (!f) return json(404, notFound("file not found"));
+      if (!(len >= 1 && len <= 30.01)) return json(400, { error: { code: 400, message: "start and end must be 1 to 30 s apart", status: "INVALID_ARGUMENT" } });
+      if (p.samples.filter((y) => y.audio).length >= 10) return json(400, { error: { code: 400, message: "a speaker has at most 10 samples", status: "INVALID_ARGUMENT" } });
+      const x = { id: crypto.randomUUID(), speaker_id: sid, file_id: f.id, file_name: f.name, version_id: j.version_id ?? "", start: j.start, end: j.end, seconds: +len.toFixed(2), created: new Date().toISOString().slice(0, 19) + "Z", audio: null };
+      p.samples.push(x);
+      const { audio: _, ...sample } = x;
+      return json(201, { sample, upload_url: `http://localhost:${port}/mock-sample-upload/${sid}/${x.id}`, method: "PUT", headers: { "Content-Type": "audio/wav", "x-goog-content-length-range": `0,${j.size_bytes}` }, expires_in: 900 });
+    }
+    if (!smp && req.method === "PUT") { if (badName(j.name)) return json(400, { error: { code: 400, message: "bad name", status: "INVALID_ARGUMENT" } }); p.name = j.name.trim(); const { samples: _, ...meta } = p; return json(200, meta); }
+    if (!smp && req.method === "DELETE") return speakers.delete(sid), json(200, { deleted: sid });
+    const x = p.samples.find((y) => y.id === smp);
+    if (!x) return json(404, notFound("sample not found"));
+    if (audio && req.method === "GET") return json(200, { url: `http://localhost:${port}/mock-sample-audio/${sid}/${smp}`, mime_type: "audio/wav", expires_in: 900 });
+    if (!audio && req.method === "DELETE") return (p.samples = p.samples.filter((y) => y !== x)), json(200, { deleted: smp });
+    return json(404, notFound("not found"));
+  }
   const m = req.url.match(/^\/v1beta\/files(?:\/([^/]+)(?:\/(transcribe|versions|audio|reference)(?:\/([^/]+)(\/names|\/score)?)?)?)?$/);
   if (m) { // STT-A STT API service: list, 1 file, 1 version, names, audio URL, transcribe again, delete (kept in memory)
     const [, id, op, vid, names] = m, f = files.get(id);
@@ -131,9 +177,16 @@ http.createServer(async (req, res) => {
     if (op === "versions" && !names && req.method === "GET") { const { names: n = {}, ...rest } = ver; return json(200, { ...rest, names: n }); }
     if (op !== "transcribe" || req.method !== "POST") return json(404, { error: { code: 404, message: "not found", status: "NOT_FOUND" } });
     const now = new Date(), stamp = now.toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    const known = runSpeakers(j);
+    const response = gemini({ input: [{ type: "file" }], generation_config: { transcription_config: { mode: j.diarization ? { diarization_mode: "speaker" } : {} } } }, f.versions.length + 1);
+    if (known.length) { // the mock "matches" spk_1 with the first known speaker of the run
+      for (const w of response.steps[0].content[0].annotations) if (w.speaker === "spk_1") w.speaker = `known:${known[0].id}`;
+      response.speaker_match = { clusters: [{ cluster: "SPEAKER_00", speaker: known[0].id, best: known[0].id, similarity: 0.81, label: `known:${known[0].id}` }], moved_turns: 0, failed_samples: [] };
+    }
     const v = { id: `${stamp}-${crypto.randomUUID().slice(0, 4)}`, file_id: id, created: now.toISOString().slice(0, 19) + "Z", label: j.label ?? "", image_tag: "mock",
-      settings: { language_codes: j.language_codes ?? [], diarization: !!j.diarization }, run_seconds: 0.3, setup: MOCK_SETUP,
-      response: gemini({ input: [{ type: "file" }], generation_config: { transcription_config: { mode: j.diarization ? { diarization_mode: "speaker" } : {} } } }, f.versions.length + 1) };
+      settings: { language_codes: j.language_codes ?? [], diarization: !!j.diarization, ...(j.diarization && j.num_speakers ? { num_speakers: j.num_speakers } : {}),
+        ...(known.length ? { known_speakers: known.map((p) => ({ id: p.id, samples: p.samples.filter((x) => x.audio).map((x) => x.id) })) } : {}) },
+      run_seconds: 0.3, setup: MOCK_SETUP, response };
     f.versions.push(v);
     return json(201, v);
   }

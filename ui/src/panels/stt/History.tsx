@@ -1,7 +1,46 @@
 import { useEffect, useState } from "react";
-import { LANGS, pct, refSummary, scoreTone, setupShort, vtime, type Reference, type Score, type Summary } from "./lib";
+import { LANGS, pct, refSummary, scoreTone, setupShort, vtime, type LibSpeaker, type Reference, type Score, type Summary } from "./lib";
 
-export interface NewRun { lang: string; diarize: boolean; label: string }
+/** useLibrary: send the speaker library. speakerIds: a subset of it ([] = all). numSpeakers: 0 = auto. */
+export interface NewRun { lang: string; diarize: boolean; label: string; useLibrary: boolean; speakerIds: string[]; numSpeakers: number }
+export const NEW_RUN: NewRun = { lang: "", diarize: true, label: "", useLibrary: true, speakerIds: [], numSpeakers: 0 };
+
+/** The body of POST /v1beta/files/<id>/transcribe. */
+export function runBody(r: NewRun) {
+  return {
+    ...(r.lang ? { language_codes: [r.lang] } : {}),
+    diarization: r.diarize,
+    ...(r.label ? { label: r.label } : {}),
+    ...(r.diarize ? { speakers: !r.useLibrary ? false : r.speakerIds.length ? r.speakerIds : true, ...(r.numSpeakers ? { num_speakers: r.numSpeakers } : {}) } : {}),
+  };
+}
+
+/** The speakers of the library for 1 run: all, or a subset (useful with 20+ speakers: fewer candidates, fewer wrong names). */
+function LibraryPick({ lib, run, onRun }: { lib: LibSpeaker[]; run: NewRun; onRun: (r: NewRun) => void }) {
+  const [q, setQ] = useState("");
+  const usable = lib.filter((s) => s.samples.length > 0);
+  const picked = run.speakerIds.filter((id) => usable.some((s) => s.id === id));
+  const shown = usable.filter((s) => s.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const toggle = (id: string) => onRun({ ...run, speakerIds: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id] });
+  if (!usable.length) return <p className="muted">The speaker library has no samples yet: ＋ on a turn adds one.</p>;
+  return (
+    <details className="stt-libpick">
+      <summary>
+        Known speakers: {picked.length ? `${picked.length} of ${usable.length}` : `all ${usable.length}`}
+      </summary>
+      {usable.length > 20 && <p className="muted">{usable.length} speakers: pick the people of this file for fewer wrong names.</p>}
+      {usable.length > 6 && <input aria-label="Search known speakers" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />}
+      <button className="link" onClick={() => onRun({ ...run, speakerIds: [] })}>
+        all
+      </button>
+      {shown.map((s) => (
+        <label key={s.id} className="inline">
+          <input type="checkbox" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} /> {s.name}
+        </label>
+      ))}
+    </details>
+  );
+}
 
 interface Props {
   versions: Summary[];
@@ -11,6 +50,7 @@ interface Props {
   ticked: string[];
   run: { busy: string; startedAt?: number; error?: string };
   newRun: NewRun;
+  lib: LibSpeaker[];
   onNewRun: (r: NewRun) => void;
   onSelect: (row: string) => void;
   onTick: (id: string) => void;
@@ -22,7 +62,7 @@ interface Props {
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Column 2: the pinned reference row, the New run box, the run state and 1 card per version (newest first). */
-export default function History({ versions, scores, reference, row, ticked, run, newRun, onNewRun, onSelect, onTick, onRun, onStop, onDelete }: Props) {
+export default function History({ versions, scores, reference, row, ticked, run, newRun, lib, onNewRun, onSelect, onTick, onRun, onStop, onDelete }: Props) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -72,6 +112,25 @@ export default function History({ versions, scores, reference, row, ticked, run,
             <label className="inline">
               <input type="checkbox" checked={newRun.diarize} onChange={(e) => onNewRun({ ...newRun, diarize: e.target.checked })} /> Speakers
             </label>
+            {newRun.diarize && (
+              <>
+                <label>
+                  Number of speakers
+                  <select value={newRun.numSpeakers} onChange={(e) => onNewRun({ ...newRun, numSpeakers: Number(e.target.value) })}>
+                    <option value={0}>auto (up to 8)</option>
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="inline">
+                  <input type="checkbox" checked={newRun.useLibrary} onChange={(e) => onNewRun({ ...newRun, useLibrary: e.target.checked })} /> Use speaker library
+                </label>
+                {newRun.useLibrary && <LibraryPick lib={lib} run={newRun} onRun={onNewRun} />}
+              </>
+            )}
             <label>
               Label
               <input value={newRun.label} maxLength={200} placeholder="for example: after tuning" onChange={(e) => onNewRun({ ...newRun, label: e.target.value })} />
@@ -111,7 +170,7 @@ export default function History({ versions, scores, reference, row, ticked, run,
               </button>
             </div>
             <span className="muted" title={v.setup ? JSON.stringify(v.setup) : "a version made before the setup record"}>
-              {v.label || "no label"} · {setupShort(v.setup)} · {v.speakers} spk · {v.run_seconds} s
+              {v.label || "no label"} · {setupShort(v.setup)} · {v.speakers} spk{v.settings.known_speakers?.length ? ` · 🗣 ${v.settings.known_speakers.length} known` : ""} · {v.run_seconds} s
             </span>
           </div>
         );

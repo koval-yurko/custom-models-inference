@@ -34,7 +34,7 @@ run "stt_api_service" {
   command = apply
 
   assert {
-    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.4.0"
+    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.5.0"
     error_message = "the STT API service runs its own image from the models repo (services/stt_api/cloudbuild.yaml)"
   }
   assert {
@@ -57,9 +57,10 @@ run "stt_api_service" {
     condition = local.stt_api_env == {
       AUDIO_BUCKET = "p-stt-audio"
       SA_EMAIL     = module.stt_api.service_account_email
-      IMAGE_TAG    = "0.2.6"
+      IMAGE_TAG    = "0.2.7"
       TARGET       = module.model.proxy_url
       PLATFORMS    = join(",", module.model.serving_platforms) # the platforms that serve in deploy.yaml
+      DIARIZATION  = "pyannote/speaker-diarization-community-1"
     }
     error_message = "the STT API service calls the GPU through the CORS proxy; a path prefix picks the platform"
   }
@@ -72,7 +73,7 @@ run "stt_api_service" {
     error_message = "the STT API SA must list and read the audio bucket"
   }
   assert {
-    condition     = google_storage_bucket_iam_member.stt_api_names.role == "roles/storage.objectUser" && google_storage_bucket_iam_member.stt_api_names.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/p-stt-audio/objects/files/\")"
+    condition     = google_storage_bucket_iam_member.stt_api_names.role == "roles/storage.objectUser" && google_storage_bucket_iam_member.stt_api_names.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/p-stt-audio/objects/files/\") || resource.name.startsWith(\"projects/_/buckets/p-stt-audio/objects/speakers/\")"
     error_message = "the STT API SA may replace and delete only the objects under files/"
   }
 }

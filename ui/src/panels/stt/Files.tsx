@@ -8,13 +8,15 @@ interface Props {
   busy: boolean;
   onOpen: (id: string) => void;
   onAll: () => void;
+  onLibrary: () => void;
+  speakers: number; // known speakers in the library
   onUpload: (f: File) => void;
   onRefresh: () => void;
   onDelete: (f: FileRow) => void;
 }
 
 /** Column 1: the All files row, the drop zone, a search field and 1 card per file. */
-export default function Files({ files, selected, best, busy, onOpen, onAll, onUpload, onRefresh, onDelete }: Props) {
+export default function Files({ files, selected, best, busy, onOpen, onAll, onLibrary, speakers, onUpload, onRefresh, onDelete }: Props) {
   const [q, setQ] = useState("");
   const [over, setOver] = useState(false);
   const [open, setOpen] = useState(false); // narrow screens: the full list shows only after "Change file"
@@ -31,6 +33,9 @@ export default function Files({ files, selected, best, busy, onOpen, onAll, onUp
       </div>
       <button className={`stt-card stt-all${selected === "all" ? " selected" : ""}`} onClick={onAll}>
         📊 All files: scores
+      </button>
+      <button className={`stt-card stt-all${selected === "library" ? " selected" : ""}`} onClick={onLibrary}>
+        🗣 Speaker library <span className="muted">{speakers} speaker{speakers === 1 ? "" : "s"}</span>
       </button>
       <label
         className={`stt-drop${over ? " over" : ""}${busy ? " busy" : ""}`}

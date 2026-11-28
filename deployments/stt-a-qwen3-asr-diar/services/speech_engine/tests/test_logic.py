@@ -140,6 +140,32 @@ class LogicTest(unittest.TestCase):
         turns = [Turn(0, 1, "B"), Turn(1, 2, "A"), Turn(2, 3, "B")]
         self.assertEqual(label_speakers(turns), {"B": "spk_1", "A": "spk_2"})
 
+    def test_known_labels_stay(self):
+        turns = [Turn(0, 1, "known:x"), Turn(1, 2, "A"), Turn(2, 3, "B")]
+        self.assertEqual(label_speakers(turns), {"known:x": "known:x", "A": "spk_1", "B": "spk_2"})
+
+    def test_known_speakers_request(self):
+        sid, smp = "0b8e3f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "1c9f4a7b-2d3e-4f60-9bac-1d2e3f4a5b6c"
+        url = "https://storage.googleapis.com/B/speakers/s.wav?X-Goog-Signature=1"
+
+        def tc(**kw):
+            return {"input": [{"type": "audio", "data": "eA=="}],
+                    "generation_config": {"transcription_config": {"mode": {"type": "verbatim"}, **kw}}}
+
+        j = parse_request(tc(known_speakers=[{"id": sid, "samples": [{"id": smp, "uri": url}]}], num_speakers=3), "B")
+        self.assertEqual((j.known[0].id, j.known[0].samples[0].uri, j.num_speakers), (sid, url, 3))
+        j = parse_request(tc(known_speakers=[{"id": sid, "samples": [{"id": smp, "embedding": "AAAA"}]}],
+                             embedding_model="m"), "B", own_model="m")
+        self.assertEqual(j.known[0].samples[0].embedding, "AAAA")
+        bad = [{"known_speakers": "x"}, {"known_speakers": [{"id": "x", "samples": [{"id": smp, "uri": url}]}]},
+               {"known_speakers": [{"id": sid, "samples": []}]},
+               {"known_speakers": [{"id": sid, "samples": [{"id": smp, "uri": "https://evil.example/s.wav"}]}]},
+               {"known_speakers": [{"id": sid, "samples": [{"id": smp, "embedding": "AAAA"}]}], "embedding_model": "z"},
+               {"num_speakers": 0}, {"num_speakers": 9}, {"num_speakers": "2"}]
+        for kw in bad:
+            with self.subTest(kw=kw), self.assertRaises(BadRequest):
+                parse_request(tc(**kw), "B", own_model="m")
+
     def test_response_shape(self):
         turns = [Turn(0, 1, "A"), Turn(1, 2, "B")]
         words = [[Word("Hello", 0.1, 0.4), Word("there.", 0.4, 0.8)], [Word("Hi.", 1.0, 1.2)]]

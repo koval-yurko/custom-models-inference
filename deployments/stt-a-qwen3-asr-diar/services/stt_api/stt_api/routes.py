@@ -16,24 +16,22 @@ Ids are checked before any store call. The store, the GPU call and the clock com
   DELETE /v1beta/files/<id>                             the file: audio, versions, names, reference
   DELETE /v1beta/files/<id>/versions/<version_id>       1 version and its names
   DELETE /v1beta/files/<id>/reference                   the reference (the file has no scores after it)
+  /v1beta/speakers...                                   the speaker library (routes in speakers.py)
 """
 import json
 import secrets
 import time
+import traceback
 import uuid
 
+from stt_api import speakers
 from stt_api.bucket import ID_RE, NAMES, REFERENCE, VERSION_RE
 from stt_api.evaluation.reference import check_reference
 from stt_api.evaluation.scoring import all_scores, score
 from stt_api.files import (
-    answer, check_names, check_request, gpu_request, iso, list_files, new_version_id, summary,
+    answer, check_names, check_request, check_speakers, error, gpu_request, iso, list_files, new_version_id, summary,
 )
 from stt_api.gcp import EXPIRES, signed_get, signed_put
-
-
-def error(message, code=400):
-    status = {400: "INVALID_ARGUMENT", 404: "NOT_FOUND"}.get(code, "INTERNAL")
-    return {"error": {"code": code, "message": message, "status": status}}
 
 
 def _json(data):
@@ -60,6 +58,8 @@ def route(method, path, body, store, gpu, cfg, now):
         return 200, answer(cfg["bucket"], fid, mime, size, url)
     if method == "GET" and parts == ["v1beta", "scores"]:
         return 200, all_scores(store)
+    if parts[:2] == ["v1beta", "speakers"]:
+        return speakers.route(method, parts[2:], body, store, cfg, now)
     if parts[:2] != ["v1beta", "files"]:
         return 404, error("not found", 404)
     rest = parts[2:]
@@ -145,7 +145,9 @@ def route(method, path, body, store, gpu, cfg, now):
     try:
         # A signed URL, not gs://: a GPU service outside GCP (Runpod) has no GCP credentials.
         audio_url = signed_get(cfg["bucket"], base + "audio", cfg["sa_email"], now(), cfg["sign"])
-        req, settings = gpu_request(audio_url, body)
+        ids, use, _ = check_speakers(body) if isinstance(body, dict) else (None, False, None)
+        known = speakers.known_speakers(store, cfg, now(), ids) if use and body.get("diarization") is True else []
+        req, settings = gpu_request(audio_url, body, known, cfg["diarization"])
     except ValueError as e:
         return 400, error(str(e))
     t, t0 = now(), time.monotonic()
@@ -155,6 +157,13 @@ def route(method, path, body, store, gpu, cfg, now):
     answer_json = _json(data)
     if not isinstance(answer_json, dict):  # a saved version is never replaced, so it must be readable later
         return 502, error("the GPU answer is not a JSON object", 502)
+    match = answer_json.get("speaker_match")
+    if isinstance(match, dict):  # the new sample embeddings go to the library cache, not into the version
+        new = match.pop("sample_embeddings", None) or {}
+        try:  # only a cache: a GCS error here must not lose the transcript
+            speakers.cache_embeddings(store, known, new, (answer_json.get("setup") or {}).get("diarization"))
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
     version = {"id": new_version_id(t, secrets.token_hex(2)), "file_id": fid, "created": iso(t),
                "label": body.get("label", ""), "image_tag": cfg["image_tag"], "settings": settings,
                "run_seconds": round(time.monotonic() - t0, 1), "setup": answer_json.get("setup"),

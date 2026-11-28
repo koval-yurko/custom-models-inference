@@ -161,7 +161,7 @@ run "stt_audio_bucket" {
   assert {
     condition = (
       length(google_storage_bucket.stt_audio.cors) == 1
-      && google_storage_bucket.stt_audio.cors[0].method == tolist(["PUT"])
+      && google_storage_bucket.stt_audio.cors[0].method == tolist(["GET", "PUT"])
       && google_storage_bucket.stt_audio.cors[0].origin == tolist(["*"])
       && contains(google_storage_bucket.stt_audio.cors[0].response_header, "Content-Type")
       && contains(google_storage_bucket.stt_audio.cors[0].response_header, "x-goog-content-length-range")

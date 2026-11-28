@@ -52,6 +52,7 @@ class FakeGpu:
 def cfg():
     return {"bucket": "B", "sa_email": "sa@p", "image_tag": "0.1.0", "target": "https://proxy",
             "platforms": ["vertex", "runpod"],
+            "diarization": "pyannote/x",
             "sign": lambda b: b"x"}
 
 
