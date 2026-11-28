@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { call, curlFor, errorText } from "../api";
 import { PcmPlayer, wavFromPcm } from "../audio";
 import { Curl, Status, Timings, type Timing } from "../components";
@@ -44,9 +44,7 @@ export default function Tts({ model }: { model: ModelConfig }) {
       setError(`Voices: ${e}`);
     }
   };
-  useEffect(() => {
-    if (f.voices) void loadVoices();
-  }, [model.base_url]); // eslint-disable-line react-hooks/exhaustive-deps
+  // No voice load on mount: every tab stays mounted, so a load on mount starts TTS-A on every UI open.
 
   const generate = async () => {
     stop();
