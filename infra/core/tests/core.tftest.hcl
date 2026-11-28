@@ -8,15 +8,17 @@ mock_provider "google-beta" {}
 mock_provider "runpod" {}
 
 variables {
-  project_id           = "p"
-  billing_account      = "000000-000000-000000"
-  hf_token             = "test"
-  runpod_api_key       = "test"
-  modal_api_key        = "test"
-  runpod_s3_access_key = "test"
-  runpod_s3_secret_key = "test"
-  slack_bot_token      = "test"
-  slack_channel        = "#models"
+  project_id                 = "p"
+  billing_account            = "000000-000000-000000"
+  hf_token                   = "test"
+  runpod_api_key             = "test"
+  modal_api_key              = "test"
+  runpod_s3_access_key       = "test"
+  runpod_s3_secret_key       = "test"
+  slack_bot_token            = "test"
+  slack_channel              = "#models"
+  vantage_api_token          = "test"
+  vantage_integration_runpod = "accss_crdntl_test"
 }
 
 run "enables_apis_needed_by_first_apply" {
@@ -217,6 +219,49 @@ run "scale_watch" {
     condition     = toset([for k, m in google_secret_manager_secret_iam_member.scale_watch : m.secret_id]) == toset(["runpod-api-key"])
     error_message = "the job SA reads only the Runpod key"
   }
+}
+
+run "vantage_sync" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_run_v2_job.vantage_sync.name == "vantage-sync" && google_cloud_scheduler_job.vantage_sync.schedule == "0 6 * * *"
+    error_message = "Cloud Scheduler starts the job vantage-sync once a day"
+  }
+  assert {
+    condition     = strcontains(google_cloud_scheduler_job.vantage_sync.http_target[0].uri, "/jobs/vantage-sync:run")
+    error_message = "the scheduler calls the Cloud Run run API of the job"
+  }
+  assert {
+    condition     = toset([for e in google_cloud_run_v2_job.vantage_sync.template[0].template[0].containers[0].env : e.name]) == toset(["STATE_BUCKET", "VANTAGE_INTEGRATION_RUNPOD", "VANTAGE_API_TOKEN", "RUNPOD_API_KEY"])
+    error_message = "the job gets the state bucket, the Runpod integration token and the 2 keys (from Secret Manager)"
+  }
+  assert {
+    condition     = strcontains(google_cloud_run_v2_job.vantage_sync.template[0].template[0].containers[0].args[2], "vantage-sync: ")
+    error_message = "the job runs vantage_sync.py"
+  }
+  assert {
+    condition     = google_storage_bucket.vantage_sync.name == "p-vantage-sync" && google_storage_bucket.vantage_sync.force_destroy != true
+    error_message = "the names of deleted Runpod resources live in their own bucket, which a destroy does not empty"
+  }
+  assert {
+    condition     = toset([for k, m in google_secret_manager_secret_iam_member.vantage_sync : m.secret_id]) == toset(["runpod-api-key", "vantage-api-token"])
+    error_message = "the job SA reads only the Runpod key and the Vantage token"
+  }
+  assert {
+    condition     = google_secret_manager_secret.vantage_api_token.secret_id == "vantage-api-token" && google_secret_manager_secret_version.vantage_api_token.secret_data_wo_version == "1"
+    error_message = "the job reads the write-only secret vantage-api-token"
+  }
+}
+
+run "vantage_integration_token_is_checked" {
+  command = plan
+
+  variables {
+    vantage_integration_runpod = "wrkspc_123"
+  }
+
+  expect_failures = [var.vantage_integration_runpod]
 }
 
 run "runpod_pull_reads_only_the_models_repo" {

@@ -77,3 +77,20 @@ variable "runpod_s3_secret_key" {
   sensitive   = true
 }
 
+
+variable "vantage_api_token" {
+  description = "Vantage API token (scope Read and Write). Ephemeral: it goes to Secret Manager (vantage-api-token) and never into state. The job vantage-sync reads it."
+  type        = string
+  ephemeral   = true
+  sensitive   = true
+}
+
+variable "vantage_integration_runpod" {
+  description = "Token of the Vantage Custom Provider \"Runpod\" (accss_crdntl_...). It names the provider and gives no access by itself. The job vantage-sync uploads the Runpod costs to it."
+  type        = string
+
+  validation {
+    condition     = startswith(var.vantage_integration_runpod, "accss_crdntl_")
+    error_message = "vantage_integration_runpod is the token of a Vantage integration (accss_crdntl_...)."
+  }
+}

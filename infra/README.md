@@ -38,6 +38,7 @@ Contents:
 - The secrets `runpod-s3-access-key` and `runpod-s3-secret-key` (`runpod_s3.tf`, write-only from `RUNPOD_S3_*` in `.env`). Only the Cloud Build service account may read them: `scripts/runpod-weights.py --cloud` uses them.
 - The Runpod registry credential `gcp-models` (`runpod_registry.tf`): a service account `runpod-pull` with `roles/artifactregistry.reader` on the repo `models` only, its JSON key, and a `runpod_registry` with the username `_json_key`. Runpod pulls own images (STT-A) with it. The key is in the state of `infra/core` (sensitive, read-only). The sensitive output `registry_pull_key` gives the same key to `scripts/platforms/modal.py` for the Modal image pull. To rotate it, run `terraform apply -replace=google_service_account_key.runpod_pull`.
 - The secrets `runpod-api-key` and `modal-api-key` (`provider_keys.tf`, write-only from `RUNPOD_API_KEY`, and from `MODAL_PROXY_TOKEN_ID` and `MODAL_PROXY_TOKEN_SECRET` in `.env`). The CORS proxies read them.
+- The Cloud Run job `vantage-sync`, its scheduler (once a day), its bucket `<project_id>-vantage-sync` and the secret `vantage-api-token` (`vantage_sync.tf`). The job uploads the Runpod costs to the FinOps tool Vantage. See [Runpod costs in Vantage](#runpod-costs-in-vantage).
 - The bucket `<project_id>-ui` for the static test UI (`ui.tf`). Anyone can read a file in it (`roles/storage.legacyObjectReader`: no list, no write). See [Test UI](#test-ui).
 
 All resources go in `us-central1` by default. Set `GCP_REGION` in `.env` to change it.
@@ -52,6 +53,7 @@ All resources go in `us-central1` by default. Set `GCP_REGION` in `.env` to chan
 | `runpod_registry.tf` | Runpod pull credential for the repo `models`, and the output `registry_pull_key` (Modal) |
 | `provider_keys.tf` | Secrets `runpod-api-key` and `modal-api-key` for the CORS proxies |
 | `runpod_s3.tf` | Runpod S3 API key secrets for the cloud weights copy |
+| `vantage_sync.tf` | Secret `vantage-api-token` and the daily job `vantage-sync` (Runpod costs to Vantage) |
 
 ## First setup
 
@@ -695,6 +697,38 @@ Every deployment must have scale alerts. `./scripts/check.py` fails for a root i
 - A deploy, a new revision or a crash also starts or stops a container, so it also sends messages.
 - Slack gets no "incident closed" message (`notification_prompts = ["OPENED"]`). An incident closes itself after 30 minutes.
 - Measured on 2026-11-20: all 8 events (3 models, ready and scaled to 0) reached Slack less than 1 minute after the log line. A second "ready" for the same model 54 minutes later also arrived.
+
+## Runpod costs in Vantage
+
+Vantage has no native Runpod integration. `infra/core/vantage_sync.tf` adds the Cloud Run job `vantage-sync`, and Cloud Scheduler starts it every day at 06:00 UTC. Design and measurements: [`docs/research/12-runpod-in-vantage.md`](../docs/research/12-runpod-in-vantage.md).
+
+1. The job (`infra/core/vantage_sync.py`, standard library only) reads the Runpod billing API: `GET https://api.runpod.io/v2/billing/serverless` and `/v2/billing/network-volumes`, 1 record per resource per day.
+2. It reads the names from `GET /v2/serverless` and `/v2/network-volumes`, and keeps them in `gs://<project_id>-vantage-sync/state/runpod.json`. The billing API gives only IDs, and the lists have only the resources that exist now. So a deleted endpoint keeps the name that an earlier run saw. An ID with no known name gets the tag `model: unknown`.
+3. It writes 1 FOCUS CSV per month (`runpod-YYYY-MM.csv`): 1 row per resource, day and cost part (GPU, CPU, disk, storage), with the tags `model` and `platform`. The sum must equal the Runpod total, or the job stops.
+4. It uploads the current month again each day, and in the first 3 days of a month also the previous month (Runpod data comes several hours late). An upload with the same file name replaces the old upload in Vantage (measured on 2026-11-28). The job also deletes older uploads with that name, so a month never counts twice.
+
+### Set up Vantage (once)
+
+1. Make an API token in the Vantage console (Settings, API Access Tokens) with the scopes Read and Write. Put it in `VANTAGE_API_TOKEN` in `.env`.
+2. Make the Custom Provider `Runpod` in the Default workspace. Put its token (`accss_crdntl_...`) in `VANTAGE_INTEGRATION_RUNPOD` in `.env`:
+
+   ```sh
+   curl -sS -X POST https://api.vantage.sh/v2/integrations/custom_provider \
+     -H "Authorization: Bearer $VANTAGE_API_TOKEN" -H "Content-Type: application/json" \
+     -d '{"name": "Runpod", "workspace_token": "<wrkspc_...>"}'
+   ```
+
+   A new provider can have 0 workspaces. Then add the workspace: `PUT https://api.vantage.sh/v2/integrations/<token>` with `{"workspace_tokens": ["<wrkspc_...>"]}`. `GET https://api.vantage.sh/v2/workspaces` gives the workspace tokens.
+3. Run `./scripts/hcp-sync.py`, then apply `infra/core/`.
+4. Start the first run by hand: `direnv exec . gcloud run jobs execute vantage-sync --wait`.
+
+Check the job: `direnv exec . gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="vantage-sync"' --freshness=2d --format='value(timestamp,textPayload)'`. A good run prints `vantage-sync: runpod runpod-YYYY-MM.csv <rows> rows <USD> USD upload <token> processing`.
+
+Check the CSV without Vantage: `cd infra/core && RUNPOD_API_KEY=... python3 vantage_sync.py --dry-run` prints the CSV of the month. It writes nothing.
+
+To add another provider, add 1 source to `SOURCES` in `vantage_sync.py` with its tests, make its Custom Provider, and add its secret, 1 IAM member and 2 `env` blocks in `vantage_sync.tf`. The source contract is in the design doc. Modal needs no source: Vantage has a native Modal integration.
+
+The API token is write-only (`secret_data_wo`): it is not in the Terraform state. To rotate it, change `VANTAGE_API_TOKEN`, raise `secret_data_wo_version` in `infra/core/vantage_sync.tf`, run `hcp-sync.py` and apply core. The token is a personal token: if its user leaves the Vantage account, make a new token.
 
 ## Tests
 

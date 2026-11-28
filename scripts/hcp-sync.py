@@ -46,7 +46,8 @@ WORKSPACES = {
     "custom-models-bootstrap": ("infra/core", {**COMMON, "billing_account": E("BILLING_ACCOUNT"), "budget_amount": E("BUDGET_AMOUNT"),
                                       "hf_token": E("HF_TOKEN"), "runpod_api_key": E("RUNPOD_API_KEY"), "modal_api_key": MODAL_API_KEY,
                                       "slack_bot_token": E("SLACK_BOT_TOKEN"), "slack_channel": E("SLACK_CHANNEL"),
-                                      "runpod_s3_access_key": E("RUNPOD_S3_ACCESS_KEY"), "runpod_s3_secret_key": E("RUNPOD_S3_SECRET_KEY")}),
+                                      "runpod_s3_access_key": E("RUNPOD_S3_ACCESS_KEY"), "runpod_s3_secret_key": E("RUNPOD_S3_SECRET_KEY"),
+                                      "vantage_api_token": E("VANTAGE_API_TOKEN"), "vantage_integration_runpod": E("VANTAGE_INTEGRATION_RUNPOD")}),
     # Deployments use the shared module outside their folder, so the CLI uploads the repo root.
     "custom-models-tts-a-kokoro-cpu": ("deployments/tts-a-kokoro-cpu", {**COMMON, "invoker_email": E("INVOKER_EMAIL")}),
     "custom-models-llm-a-gemma4-12b-vllm": ("deployments/llm-a-gemma4-12b-vllm", COMMON),
@@ -65,7 +66,7 @@ PROVIDER_KEYS = {"RUNPOD_API_KEY": E("RUNPOD_API_KEY")}
 # Runpod account secret -> .env value. Runpod templates read them as {{ RUNPOD_SECRET_<name> }} (own images: Slack messages).
 RUNPOD_SECRETS = {"slack_bot_token": E("SLACK_BOT_TOKEN"), "slack_channel": E("SLACK_CHANNEL")}
 RUNPOD_API = "https://api.runpod.io/v2/account/secrets"
-SENSITIVE = {"hf_token", "slack_bot_token", "runpod_api_key", "modal_api_key", "runpod_s3_access_key", "runpod_s3_secret_key", "GOOGLE_CREDENTIALS", *PROVIDER_KEYS}
+SENSITIVE = {"hf_token", "slack_bot_token", "runpod_api_key", "modal_api_key", "runpod_s3_access_key", "runpod_s3_secret_key", "vantage_api_token", "GOOGLE_CREDENTIALS", *PROVIDER_KEYS}
 
 
 def api(method, path, body=None):

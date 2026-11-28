@@ -34,7 +34,7 @@ flowchart LR
 
 | Folder | Content |
 |---|---|
-| `infra/core/` | Shared setup. Apply once. |
+| `infra/core/` | Shared setup. Apply once. Also the daily job `vantage-sync` (Runpod costs to Vantage) and the every-minute job `scale-watch` (Runpod Slack messages). |
 | `infra/modules/` | `model` (1 model on a list of platforms, with `platform-vertex`, `platform-runpod`, `platform-modal`, `gateway`, `cors-proxy`), `model-service` (Cloud Run), `scale-alerts` (Slack) |
 | `deployments/<name>/` | One model: image, flags, gateway, Slack alerts |
 | `scripts/` | Python helpers |

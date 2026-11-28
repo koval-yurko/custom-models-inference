@@ -12,15 +12,17 @@ mock_provider "google-beta" {
 }
 
 variables {
-  project_id           = "p"
-  billing_account      = "000000-000000-000000"
-  hf_token             = "test"
-  runpod_api_key       = "test"
-  modal_api_key        = "test"
-  runpod_s3_access_key = "test"
-  runpod_s3_secret_key = "test"
-  slack_bot_token      = "test"
-  slack_channel        = "#models"
+  project_id                 = "p"
+  billing_account            = "000000-000000-000000"
+  hf_token                   = "test"
+  runpod_api_key             = "test"
+  modal_api_key              = "test"
+  runpod_s3_access_key       = "test"
+  runpod_s3_secret_key       = "test"
+  slack_bot_token            = "test"
+  slack_channel              = "#models"
+  vantage_api_token          = "test"
+  vantage_integration_runpod = "accss_crdntl_test"
 }
 
 run "shared_key_targets_only_the_gateway_apis" {
