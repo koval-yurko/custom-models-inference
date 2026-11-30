@@ -293,3 +293,42 @@ run "modal" {
     error_message = "gateway path and UI platform for modal"
   }
 }
+
+run "wake_route" {
+  command = apply
+
+  variables {
+    name       = "tts-b-qwen3-tts-vllm-omni"
+    gateway_id = "tts-b-qwen3-tts"
+    platforms  = ["modal"]
+    wake       = true
+    spec = {
+      image        = { own = "tts-b-qwen3-tts-vllm-omni:0.1.0" }
+      args         = []
+      health_route = "/health"
+      routes       = ["/v1/audio/speech"]
+      gpu          = "A10"
+    }
+    platform_options = {
+      modal = { workspace = "ws", command = ["vllm", "serve"] }
+    }
+  }
+
+  assert {
+    condition     = keys(output.openapi.paths["/health"]) == ["get", "options"] && keys(output.openapi.paths["/modal/health"]) == ["get", "options"]
+    error_message = "wake adds GET /health and GET /modal/health (plus the CORS preflight)"
+  }
+  assert {
+    condition     = output.openapi.paths["/modal/health"].get["x-google-backend"].address == "https://proxy"
+    error_message = "the wake route goes through the CORS proxy, so the proxy picks the platform and follows the Modal 303"
+  }
+}
+
+run "no_wake_by_default" {
+  command = apply
+
+  assert {
+    condition     = !contains(keys(output.openapi.paths), "/health")
+    error_message = "without wake, /health stays private"
+  }
+}

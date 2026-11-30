@@ -7,7 +7,7 @@ import {
   bestCpwer, hasUnsavedEdits, insertTurn, mergeTurns, resolveView, clock, draftFromVersion, formatReference, gatewayTimedOut, groupTurns, importReference, namesBody, nearestTurn, parseReference, previousScore, refSeconds,
   refSummary, refTime, renameRefSpeaker, scoreTone, speakerCount, speakerName, speechTime, speechmaticsToReference, type Score, type Summary,
 } from "./panels/stt/lib";
-import { voiceIds } from "./panels/Tts";
+import { speechBody, voiceIds } from "./panels/Tts";
 import { parseSse, readSse } from "./sse";
 
 describe("parseSse", () => {
@@ -64,6 +64,20 @@ describe("voiceIds", () => {
   it("accepts Kokoro voice objects and plain strings", () => {
     expect(voiceIds([{ id: "af_alloy", name: "af_alloy" }, "am_adam", { name: "x" }, 5])).toEqual(["af_alloy", "am_adam", "x"]);
     expect(voiceIds(undefined)).toEqual([]);
+  });
+});
+
+describe("speechBody", () => {
+  const o = { model: "m", input: "Hi", voice: "af_heart", speed: 1, format: "mp3", stream: false, clone: { audio: "data:audio/wav;base64,AA", name: "r.wav", text: "Ref" } };
+  it("keeps the TTS-A body: a voice, and pcm without stream_format when it streams", () => {
+    expect(speechBody({}, o)).toEqual({ model: "m", input: "Hi", voice: "af_heart", speed: 1, response_format: "mp3", stream: false });
+    expect(speechBody({ stream: true }, { ...o, stream: true })).toEqual({ model: "m", input: "Hi", voice: "af_heart", speed: 1, response_format: "pcm", stream: true });
+  });
+  it("sends ref_audio and ref_text for a clone model, and stream_format only with stream", () => {
+    const f = { clone: true, stream: true, stream_format: "audio" };
+    expect(speechBody(f, { ...o, format: "wav" })).toEqual({ model: "m", input: "Hi", ref_audio: "data:audio/wav;base64,AA", ref_text: "Ref", speed: 1, response_format: "wav", stream: false });
+    expect(speechBody(f, { ...o, stream: true })).toMatchObject({ response_format: "pcm", stream: true, stream_format: "audio" });
+    expect(speechBody(f, o)).not.toHaveProperty("voice");
   });
 });
 

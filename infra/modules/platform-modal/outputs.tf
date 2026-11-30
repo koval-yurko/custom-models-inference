@@ -5,10 +5,10 @@ output "target" {
     label       = "Modal"
     url         = "https://${var.options.workspace}--${local.name}.modal.run" # the label of the web server is the app name
     append_path = true
-    auth        = "modal"     # the proxy sends MODAL_API_KEY (a Modal proxy token)
-    cold_start  = "retry-429" # the request waits; the proxy follows the 303 after 150 s and answers 429 after 280 s
-    deadline    = 300
-    post_apply  = "modal" # scripts/platforms/modal.py runs modal deploy
+    auth        = "modal"                        # the proxy sends MODAL_API_KEY (a Modal proxy token)
+    cold_start  = "retry-429"                    # the request waits; the proxy follows the 303 after 150 s and answers 429 after 280 s
+    deadline    = try(var.options.deadline, 300) # gateway deadline and proxy timeout; TTS-B streams use 3600
+    post_apply  = "modal"                        # scripts/platforms/modal.py runs modal deploy
   }
 
   precondition {
@@ -30,6 +30,7 @@ output "modal" {
     cpu            = try(var.options.cpu, 4)
     memory_mb      = try(var.options.memory_mb, 32768)
     max_containers = try(var.spec.max_replicas, 1)
+    max_inputs     = try(var.options.max_inputs, 1)             # requests per container at once (@modal.concurrent)
     idle_seconds   = min(try(var.spec.idle_seconds, 300), 1200) # Modal scaledown_window: 2 s to 20 min
     timeout        = try(var.options.timeout, 600)
     volume         = try(var.options.volume, "${local.name}-weights")

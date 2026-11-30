@@ -9,6 +9,8 @@ The TTS tab turns text into speech. The user picks a voice, speed and format, th
 - `tts-stream` streams PCM (`Stream and play at once (PCM)`), plays it at once and offers a WAV for replay.
 - `tts-long-text` fills about 3 minutes of text with one click.
 - `tts-curl` shows the request as curl with `$KEY`.
+- `tts-clone` (tab `TTS-B mock (clone)`, `features.clone`): no voice list. The user picks a voice clip (`Voice to clone`) and types its transcript (`What the clip says`). The body has `ref_audio` (a data URL) and `ref_text` instead of `voice`. `Generate` stays disabled until a clip is picked.
+- `tts-wake` (tab `TTS-B mock (clone)`, `features.wake`): the `Wake up` button calls `GET /modal/health`. The tab never calls it on open. Status: `Not checked...`, then the waiting line, then `Awake: HTTP 200 after <n> s, at <time>...`, or `Wake-up failed: ...`.
 
 ## How to get to it (user POV)
 
@@ -35,8 +37,16 @@ The labels wrap their fields, so the accessible name of a field includes its con
 ## Gotchas
 
 - The tab does not load voices when it opens, so the `Voice` combobox shows only the default voice. Click `Reload voices` to load the list. This is expected, not a bug: a load on open starts the real TTS service on every UI open.
-- The mock always returns the same 2.5 s of a 440 Hz tone as raw PCM (5 x 24000 bytes), whatever the text, voice, speed or format. In full-file mode, the UI labels these raw PCM bytes as the chosen format (`mp3`, `wav`), so the player cannot play them (from the code; not checked in a run). Only stream mode gives a playable file: the UI wraps the PCM in a WAV header. Check the request fields in `mock.log`.
+- The mock always returns the same 2.5 s of a 440 Hz tone (5 x 24000 bytes of PCM), whatever the text, voice or speed. For `"response_format":"wav"` it puts a 44-byte WAV header first, so that file plays. For the other formats it sends raw PCM, and the UI labels it as the chosen format (`mp3`), so the player cannot play it. Stream mode always gives a playable file: the UI wraps the PCM in a WAV header. Check the request fields in `mock.log`.
 - The text `Playing while it streams…` shows for only about 1.5 s. `browser_wait` for it usually misses it. Wait for `Download wav` instead.
 - The `<audio>` player is not in the snapshot. Read it with `browser_evaluate`.
 - Browsers start audio only after a user gesture. Whether a `browser_click` counts as a gesture for audio is not verified. Prove the result by the WAV check and the size, not by sound.
 - The mock never returns 429, so the cold-start retry cannot be driven here.
+
+## TTS-B tab (clone and wake)
+
+- **Open the tab.** `browser_new_tab` with `<ui_url>#/tts-b-mock`. The heading reads `TTS-B mock (clone) tts · Qwen/Qwen3-TTS-12Hz-1.7B-Base · Modal · <mock_url>/modal`. The status reads `Not checked.` and `mock.log` has no `/health` line.
+- **Wake (cold).** Click `Wake up`. `browser_wait` for `Waiting for`, then for `Awake: HTTP 200` (the mock waits `MOCK_WAKE_MS`, default 5000 ms, at the first call). `mock.log` has `GET /modal/health` and `mock cold start: wake 5000 ms`.
+- **Wake (warm).** Click `Wake up` again. The status reads `Awake: HTTP 200 after 0.0 s`.
+- **Clone.** The file input `Voice to clone (a clip of 5 to 10 s)` is a textbox in the snapshot. Make a clip with `say -o <run_dir>/evidence/ref.wav --data-format=LEI16@24000 "Hello, my name is Sam."` (`browser_upload` takes only workspace files), upload it, and `browser_type` the text into `What the clip says`. Click `Generate`, then `browser_wait` for `Download wav`.
+- **Clone stream.** Click `Stream and play at once (PCM)`, then `Generate`. The mock log cuts bodies above 2000 characters, so read the fields in the curl text: `browser_evaluate` with `() => document.querySelector('main > div:not([hidden]) .curl pre').textContent`. It has `"ref_audio":"<data URL of ref.wav>"`, `"ref_text"`, `"response_format":"pcm"`, `"stream":true` and `"stream_format":"audio"`.

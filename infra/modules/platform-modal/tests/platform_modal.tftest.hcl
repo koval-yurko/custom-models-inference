@@ -36,6 +36,19 @@ run "target" {
   }
 }
 
+run "deadline_option" {
+  command = plan
+
+  variables {
+    options = { workspace = "ws", command = ["vllm", "serve"], deadline = 3600, timeout = 3600, max_inputs = 10 }
+  }
+
+  assert {
+    condition     = output.target.deadline == 3600 && output.modal.timeout == 3600 && output.modal.max_inputs == 10
+    error_message = "options.deadline sets the gateway deadline and proxy timeout (long TTS streams); timeout the Modal function"
+  }
+}
+
 run "modal_spec" {
   command = plan
 
@@ -48,7 +61,7 @@ run "modal_spec" {
     error_message = "the container contract: PORT, MODEL (the Volume path) and SETUP_PLATFORM"
   }
   assert {
-    condition     = output.modal.gpus == ["L4", "A10"] && output.modal.cpu == 4 && output.modal.memory_mb == 32768 && output.modal.idle_seconds == 300 && output.modal.max_containers == 1
+    condition     = output.modal.gpus == ["L4", "A10"] && output.modal.cpu == 4 && output.modal.memory_mb == 32768 && output.modal.idle_seconds == 300 && output.modal.max_containers == 1 && output.modal.max_inputs == 1
     error_message = "defaults: L4 then A10, 4 cores, 32 GiB; the spec idle time and max replicas"
   }
   assert {

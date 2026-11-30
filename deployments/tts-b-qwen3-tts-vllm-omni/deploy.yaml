@@ -1,0 +1,11 @@
+# Where TTS-B runs. main.tf reads this file (yamldecode).
+# Change it, run ./scripts/check.py, then terraform plan and apply (README, "Deploy").
+#
+# platforms: a list, in order. The first platform that serves is the default for the old paths without a prefix and
+#   for the UI.
+# serve: false keeps the resources of a platform but gives it no route.
+# Only Modal for now (user decision 2026-11-28). Vertex AI and Runpod need more options in main.tf first
+# (README, "Other platforms").
+platforms:
+  - id: modal
+    serve: true

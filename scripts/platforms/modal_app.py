@@ -2,9 +2,12 @@
 # it with the modal CLI: `modal run modal_app.py::fill` (the weights Volume) and `modal deploy modal_app.py`.
 # Exception to the stdlib-only rule of scripts/ (accepted on 2026-11-25): this is Modal code that the modal CLI runs.
 # Input: env MODAL_SPEC, the `modal` output of the deployment (JSON). The images keep it in their env, so a container
-# imports this file with the same spec. The secrets come from the local env at deploy time, never from this file:
+# imports this file with the same spec. The images keep it as base64 (MODAL_SPEC_B64): the Modal image build drops the
+# backslashes of a JSON text in an env value, so a spec with a quote inside a string (TTS-B --stage-overrides) broke.
+# The secrets come from the local env at deploy time, never from this file:
 # SERVICE_ACCOUNT_JSON (image pull), HF_TOKEN (Volume fill), SLACK_BOT_TOKEN and SLACK_CHANNEL (the engine posts
 # "ready" and "scaled to 0" itself). Details and measurements: docs/research/10-modal-stt-a.md.
+import base64
 import json
 import os
 import subprocess
@@ -13,7 +16,8 @@ import urllib.request
 
 import modal
 
-RAW = os.environ["MODAL_SPEC"]
+RAW = os.environ.get("MODAL_SPEC") or base64.b64decode(os.environ["MODAL_SPEC_B64"]).decode()
+SPEC_ENV = {"MODAL_SPEC_B64": base64.b64encode(RAW.encode()).decode()}  # for the image env (see above)
 SPEC = json.loads(RAW)
 WEIGHTS = f"/models/{SPEC['weights_dir']}" if SPEC.get("weights_dir") else "/models"
 
@@ -41,12 +45,12 @@ engine_image = (
     .run_commands('command -v python || ln -s "$(command -v python3)" /usr/local/bin/python',
                   'command -v pip || ln -s "$(command -v pip3)" /usr/local/bin/pip')
     # No VLLM_CACHE_ROOT on a Volume: it did not fix the SIGSEGV at some starts and saved only about 15 s.
-    .env({**SPEC["env"], "MODAL_SPEC": RAW})
+    .env({**SPEC["env"], **SPEC_ENV})
 )
 
 fill_image = (
     modal.Image.debian_slim().pip_install("huggingface_hub[hf_transfer]")
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "MODAL_SPEC": RAW})
+    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", **SPEC_ENV})
 )
 
 
@@ -64,6 +68,7 @@ def fill():
 @app.cls(image=engine_image, gpu=SPEC["gpus"], cpu=SPEC["cpu"], memory=SPEC["memory_mb"], volumes={"/models": volume},
          secrets=[secret("SLACK_BOT_TOKEN", "SLACK_CHANNEL")], scaledown_window=SPEC["idle_seconds"],
          max_containers=SPEC["max_containers"], timeout=SPEC["timeout"])
+@modal.concurrent(max_inputs=SPEC.get("max_inputs", 1))  # requests per container at once; the engine batches them
 class Engine:
     @modal.enter()
     def start(self):

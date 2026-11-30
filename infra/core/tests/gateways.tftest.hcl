@@ -29,8 +29,8 @@ run "shared_key_targets_only_the_gateway_apis" {
   command = apply
 
   assert {
-    condition     = contains(local.gateway_apis, "stt-a-qwen3-asr-diar")
-    error_message = "the STT-A gateway API must be in local.gateway_apis"
+    condition     = contains(local.gateway_apis, "stt-a-qwen3-asr-diar") && contains(local.gateway_apis, "tts-b-qwen3-tts")
+    error_message = "the STT-A and TTS-B gateway APIs must be in local.gateway_apis"
   }
   assert {
     condition     = length(google_apikeys_key.gateways) == 1 && length(google_apikeys_key.gateways[0].restrictions) == 1

@@ -8,6 +8,7 @@ Terraform code that serves open-weight models as private, scale-to-zero services
 | LLM: Qwen3.5-9B FP8 (own FastAPI + vLLM image) | `deployments/llm-b-qwen35-9b-fastapi` | Vertex AI, 1 L4 GPU, no gateway yet |
 | STT: Qwen3-ASR + Pyannote speakers (own image, Gemini Transcribe API) | `deployments/stt-a-qwen3-asr-diar` | Vertex AI (1 L4 GPU) and Runpod (1 GPU of 24 GB), plus a CPU upload service |
 | TTS: Kokoro | `deployments/tts-a-kokoro-cpu` | Cloud Run, CPU |
+| TTS: Qwen3-TTS-1.7B Base, voice cloning and streaming (vLLM-Omni, thin own image) | `deployments/tts-b-qwen3-tts-vllm-omni` | Modal (1 GPU of 24 GB: L4, else A10) |
 
 A GPU replica costs about $1.34 per hour while it runs. A budget alert does not stop spend.
 
@@ -46,6 +47,7 @@ Steps, in this order:
    - [`deployments/llm-b-qwen35-9b-fastapi`](deployments/llm-b-qwen35-9b-fastapi/README.md) (also builds its image with Cloud Build)
    - [`deployments/stt-a-qwen3-asr-diar`](deployments/stt-a-qwen3-asr-diar/README.md) (also builds its image with Cloud Build)
    - [`deployments/tts-a-kokoro-cpu`](deployments/tts-a-kokoro-cpu/README.md)
+   - [`deployments/tts-b-qwen3-tts-vllm-omni`](deployments/tts-b-qwen3-tts-vllm-omni/README.md) (2 applies: streaming needs a 600 s deadline first)
 3. **UI.** `./scripts/ui-deploy.py`. It writes `models.json`, builds the UI and uploads it. Run it after each deployment apply or `gateway-streaming.py` run, because the gateway URL can change.
 
 To stop the cost of a Vertex AI model, undeploy it (see the README of the deployment).

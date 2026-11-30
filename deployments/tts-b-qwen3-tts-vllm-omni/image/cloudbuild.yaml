@@ -1,0 +1,25 @@
+# Build the TTS-B image and push it to the infra/core "models" repo. Run from the repo root:
+#   gcloud builds submit deployments/tts-b-qwen3-tts-vllm-omni/image \
+#     --config=deployments/tts-b-qwen3-tts-vllm-omni/image/cloudbuild.yaml \
+#     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.0
+substitutions:
+  _REGION: us-central1
+  _TAG: 0.1.0
+  # vllm/vllm-omni:v0.34.0, linux/amd64 (read from Docker Hub on 2026-11-28).
+  _BASE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/dockerhub/vllm/vllm-omni@sha256:29d77930a3664fd626c3def37ed2f296be71a1d2b8676ac5421e2f78a3f4805a
+  _IMAGE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/models/tts-b-qwen3-tts-vllm-omni:${_TAG}
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "--build-arg", "BASE=${_BASE}", "-t", "${_IMAGE}", "."]
+
+images: ["${_IMAGE}"]
+
+options:
+  dynamicSubstitutions: true
+  # The base image is about 11 GB compressed. A bigger machine pulls and pushes faster.
+  machineType: E2_HIGHCPU_8
+  diskSizeGb: 200
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: 3600s

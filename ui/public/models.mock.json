@@ -19,6 +19,35 @@
       }
     },
     {
+      "id": "tts-b-mock",
+      "title": "TTS-B mock (clone)",
+      "type": "tts",
+      "base_url": "http://localhost:5181/modal",
+      "model": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "features": {
+        "stream": true,
+        "stream_format": "audio",
+        "clone": true,
+        "wake": "/health",
+        "formats": [
+          "wav",
+          "mp3",
+          "flac",
+          "pcm",
+          "opus"
+        ],
+        "sample_rate": 24000
+      },
+      "platforms": [
+        {
+          "id": "modal",
+          "label": "Modal",
+          "base_url": "http://localhost:5181/modal",
+          "cold_start": "retry-429"
+        }
+      ]
+    },
+    {
       "id": "llm-mock",
       "title": "LLM mock",
       "type": "llm",
@@ -99,6 +128,19 @@
         {
           "id": "modal",
           "state": "off"
+        }
+      ]
+    },
+    {
+      "id": "tts-b-mock",
+      "title": "TTS-B mock (clone)",
+      "type": "tts",
+      "version": "tts-b-mock:mock",
+      "tab": true,
+      "platforms": [
+        {
+          "id": "modal",
+          "state": "serving"
         }
       ]
     },

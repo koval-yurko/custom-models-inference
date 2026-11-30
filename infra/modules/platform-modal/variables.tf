@@ -19,6 +19,6 @@ variable "spec" {
 }
 
 variable "options" {
-  description = "Modal options: workspace (required), command (required), workdir, name, gpus, cpu, memory_mb, timeout, volume, hf_repos, env. See infra/README.md, \"Module: platform-modal\"."
+  description = "Modal options: workspace (required), command (required), workdir, name, gpus, cpu, memory_mb, timeout, deadline, max_inputs, volume, hf_repos, env. See infra/README.md, \"Module: platform-modal\"."
   type        = any
 }

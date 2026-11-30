@@ -54,6 +54,7 @@ WORKSPACES = {
     "custom-models-llm-b-qwen35-9b-fastapi": ("deployments/llm-b-qwen35-9b-fastapi", COMMON),
     # STT-A. The folder lost its "-vertex" suffix (it runs on several platforms). The workspace keeps the old name, so the state stays.
     "custom-models-stt-a-qwen3-asr-diar-vertex": ("deployments/stt-a-qwen3-asr-diar", COMMON),
+    "custom-models-tts-b-qwen3-tts-vllm-omni": ("deployments/tts-b-qwen3-tts-vllm-omni", COMMON),
 }
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # modal_workspace (the Modal workspace name in the Modal web URL; MODAL_PROFILE is that name) goes to every folder that

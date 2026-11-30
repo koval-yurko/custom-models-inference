@@ -47,7 +47,7 @@ A deployment on the `model` module adds 1 key and changes `base_url`:
 - Add `status = module.model.ui_status` too: the Home page table reads it (`{ version, platforms = [{ id, serve, parked }] }`). A deployment without the model module writes it by hand, for example TTS-A: `status = { version = local.image, platforms = [{ id = "cloudrun", serve = true }] }`. `ui-deploy.py` moves it from the tab entry to `status` in `models.json`.
 - `scripts/ui-deploy.py` drops a platform that is not deployed (`scripts/deploy.py status`), and the tab when no platform is left. Then `base_url` is the first platform that is left.
 - The tab shows a platform picker when 2 or more platforms are left. The panel gets `base_url` and `cold_start` of the chosen platform; the panel code does not change. The choice stays in `localStorage` per model and in the hash `#/<tab>@<platform>` (an STT link is `#/<tab>[@<platform>]/<file id>[/<version id>|/ref/<view>?v=<version id>|/compare?a=<ref|version id>&b=<version id>]`, or `#/<tab>[@<platform>]/all`).
-- Examples: `deployments/llm-a-gemma4-12b-vllm/outputs.tf`, `deployments/stt-a-qwen3-asr-diar/outputs.tf` (STT: the files paths get the same `/<platform>` prefix, so the panel works on each platform with no change). Mock: `llm-mock` and `stt-mock` in `ui/public/models.mock.json`; `ui/mock-server.mjs` accepts every route with a `/vertex` or `/runpod` prefix.
+- Examples: `deployments/llm-a-gemma4-12b-vllm/outputs.tf`, `deployments/stt-a-qwen3-asr-diar/outputs.tf` (STT: the files paths get the same `/<platform>` prefix, so the panel works on each platform with no change). Mock: `llm-mock` and `stt-mock` in `ui/public/models.mock.json`; `ui/mock-server.mjs` accepts every route with a `/vertex`, `/runpod` or `/modal` prefix (`tts-b-mock` uses `/modal`).
 
 `features` by type (the panel reads only these keys; add a key when you add a feature):
 
@@ -57,6 +57,9 @@ A deployment on the `model` module adds 1 key and changes `base_url`:
 | `tts` | `stream` | Gateway streaming is on (`scripts/gateway-streaming.py`). Enables "Stream and play at once" (PCM). |
 | `tts` | `voices`, `default_voice` | `GET /v1/audio/voices` exists and returns `{"voices": [...]}`. |
 | `tts` | `formats`, `sample_rate` | `response_format` values; sample rate of `pcm` (16-bit mono). |
+| `tts` | `clone` | No fixed voices (vLLM-Omni Base, TTS-B): the panel shows a clip upload and its transcript, and sends `ref_audio` (a data URL) and `ref_text` instead of `voice`. |
+| `tts` | `stream_format` | Sent with `stream: true` (vLLM-Omni: `audio` gives raw PCM; without it the stream is SSE). |
+| `tts` | `wake` | A GET route (TTS-B: `/health`, model option `wake = true`). The panel shows a `Wake up` button and its status. The user clicks it; the panel never calls it on open. The 429 retry of `cold_start` applies. |
 | `llm` | `stream`, `max_tokens`, `max_context` | SSE on; default `max_tokens`; `--max-model-len`. |
 | `stt` | `max_mb` | STT-A files service (panel folder `panels/stt/`, layout spec `docs/specs/2026-11-24-stt-ui-layout-design.md`): every file goes through `POST /v1beta/uploads` (signed `PUT`), then `POST /v1beta/files/<id>/transcribe`. The panel lists `GET /v1beta/files`, shows the versions of `GET /v1beta/files/<id>` as cards, the optional reference of the file (`GET`/`PUT .../reference`) with Edit, Evaluation and Speakers, and 2 versions side by side. Link: see the platform line above. `max_mb` is the inline limit of the direct `/v1beta/interactions` route, which the panel does not use. |
 | `llm-routes` | `routes`, `max_tokens` | Own JSON routes of a FastAPI app (`/extract` returns `{data}`, `/generate` returns `{text}`), panel `LlmRoutes.tsx`. Default `max_tokens`. |

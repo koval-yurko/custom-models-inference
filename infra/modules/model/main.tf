@@ -72,5 +72,9 @@ module "gateway" {
   platforms   = local.serving
   routes      = var.spec.routes
   deadlines   = { for p, t in local.targets : p => t.deadline }
-  extra_paths = var.extra_paths
+  # wake: GET <health_route> (and /<platform><health_route>) through the proxy. Warm: it answers at once. Cold: the
+  # platform starts a container first (Modal holds the request; the proxy follows its 303 and answers 429 after COLD_WAIT).
+  extra_paths = merge(var.extra_paths, var.wake ? {
+    (var.spec.health_route) = { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 300 }
+  } : {})
 }

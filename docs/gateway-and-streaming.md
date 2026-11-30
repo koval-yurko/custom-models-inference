@@ -44,7 +44,7 @@ flowchart LR
 ```
 
 - The OpenAPI spec lists the paths that reach the backend. All other paths return 404.
-- `deadline` is the time limit for the whole response (300 s).
+- `deadline` is the time limit for the whole response (300 s by default; TTS-B uses 3600 s for long streams). A gateway without streaming rejects a deadline above 600 s when the gateway is made, so TTS-B applies with 600 s first, then turns on streaming, then applies with 3600 s (its README, "Deploy").
 - Each path also has an `options` operation without a key. It answers the browser CORS preflight. For Vertex AI, the CORS proxy answers it.
 - A config cannot change in place, so Terraform makes the new config first (`create_before_destroy`).
 
@@ -56,6 +56,8 @@ A deployment on the `model` module (LLM-A) can run on several platforms. Its gat
 |---|---|
 | `/vertex/v1/chat/completions` | The `vertex` target. The CORS proxy removes `/vertex` |
 | `/v1/chat/completions` (old path) | The default platform: the first one in `local.platforms` |
+
+With `wake = true` on the `model` module (TTS-B), the gateway also has `GET <health_route>` and `GET /<platform><health_route>`. It is a wake-up call: a warm container answers at once, and a cold platform starts a container first. The UI calls it only on a click.
 
 The gateway sends the full path to the CORS proxy (`APPEND_PATH_TO_ADDRESS`). The proxy picks the target by the first path segment. Details: `infra/README.md`, sections "Module: gateway" and "CORS proxy".
 

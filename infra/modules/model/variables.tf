@@ -88,3 +88,9 @@ variable "proxy_invokers" {
   default     = []
 }
 
+
+variable "wake" {
+  description = "Expose spec.health_route as a GET route on the gateway (a wake-up call for the UI). Use it for targets that append the path (Modal, Runpod): a fixed Vertex AI :rawPredict URL has no health route."
+  type        = bool
+  default     = false
+}

@@ -1,4 +1,4 @@
-// Local stand-in for the model gateways (TTS, LLM, STT; every route also with a /vertex or /runpod prefix), for UI work without GCP: npm run mock (port 5181 or MOCK_PORT, key "test").
+// Local stand-in for the model gateways (TTS, LLM, STT; every route also with a /vertex, /runpod or /modal prefix), for UI work without GCP: npm run mock (port 5181 or MOCK_PORT, key "test").
 // It answers the CORS preflight like Kokoro and vLLM do. Extend it when you add a panel for a new type.
 import http from "node:http";
 import { execFileSync } from "node:child_process";
@@ -32,11 +32,14 @@ function gemini(j, run = 0) {
 // then answers 504 without CORS headers (like the API Gateway time limit; the browser sees a network error), the next call waits MOCK_COLD_MS and answers.
 const DROP_MS = Number(process.env.MOCK_DROP_MS ?? 0), COLD_MS = Number(process.env.MOCK_COLD_MS ?? 0);
 const coldCalls = new Map(); // platform -> chat calls so far
+// The wake-up route (GET /health, TTS-B): the first call waits MOCK_WAKE_MS (a cold start), the next ones answer at once.
+const WAKE_MS = Number(process.env.MOCK_WAKE_MS ?? 5000);
+let awake = false;
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
 http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(200, cors); return res.end(); }
   const rawUrl = req.url; // the log keeps the platform prefix: proof of the platform the UI called
-  req.url = req.url.replace(/^\/(vertex|runpod)(?=\/)/, ""); // platform path prefix (gateway /<platform><route>): same answers
+  req.url = req.url.replace(/^\/(vertex|runpod|modal)(?=\/)/, ""); // platform path prefix (gateway /<platform><route>): same answers
   if (req.method === "PUT" && req.url.startsWith("/mock-upload/")) { // the signed URL of /v1beta/uploads: no API key, like GCS
     const chunks = []; for await (const c of req) chunks.push(c);
     const n = chunks.reduce((s, c) => s + c.length, 0);
@@ -75,8 +78,14 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { ...cors, "Content-Type": "application/json" });
     return res.end(JSON.stringify({ voices: [{ id: "af_heart", name: "af_heart" }, { id: "am_adam", name: "am_adam" }] }));
   }
+  if (req.url === "/health") {
+    if (!awake) { console.log(new Date().toISOString(), "mock cold start: wake", WAKE_MS, "ms"); await new Promise(r => setTimeout(r, WAKE_MS)); awake = true; }
+    res.writeHead(200, cors); return res.end();
+  }
   if (req.url === "/v1/audio/speech") {
-    res.writeHead(200, { ...cors, "Content-Type": "audio/pcm" });
+    const wav = j.response_format === "wav"; // vLLM-Omni sends a WAV header; the other formats stay raw PCM in the mock
+    res.writeHead(200, { ...cors, "Content-Type": wav ? "audio/wav" : "audio/pcm" });
+    if (wav) { const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + 120000, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(120000, 40); res.write(h); }
     for (let k = 0; k < 5; k++) { // 5 x 0.5 s of 440 Hz at 24 kHz, odd-sized chunks
       const b = Buffer.alloc(24000); for (let i = 0; i < 12000; i++) b.writeInt16LE(Math.round(8000 * Math.sin((k * 12000 + i) * 2 * Math.PI * 440 / 24000)), i * 2);
       res.write(b.subarray(0, 11001)); res.write(b.subarray(11001)); await new Promise(r => setTimeout(r, 300));
