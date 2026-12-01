@@ -4,6 +4,13 @@
 # through the CORS proxy of the model (<proxy>/<platform>/v1beta/interactions, with a Google ID token), so the
 # provider keys stay in the proxy. It sends a signed audio URL: the GPU service needs no GCP credentials.
 locals {
+  # Other STT models that "transcribe" can call (deploy.yaml models; user decision 2026-11-28). Each one reads the
+  # deploy.yaml of its own folder for the platforms that serve, and its proxy by name. Apply that model first.
+  model_dirs = { "stt-b" = "stt-b-whisper-turbo-fastapi" }
+  models     = toset(try(local.deploy.models, []))
+  model_platforms = { for m in local.models : m => [
+    for p in yamldecode(file("${path.module}/../${local.model_dirs[m]}/deploy.yaml")).platforms : p.id if try(p.serve, true)
+  ] }
   stt_api_image = "${var.region}-docker.pkg.dev/${var.project_id}/models/stt-a-qwen3-asr-diar-api:${var.stt_api_image_tag}"
   stt_api_env = {
     AUDIO_BUCKET = local.audio_bucket
@@ -12,7 +19,20 @@ locals {
     TARGET       = module.model.proxy_url
     PLATFORMS    = join(",", module.model.serving_platforms) # a path prefix picks one; no prefix: the first
     DIARIZATION  = local.diarization_model                   # the cache key of the speaker sample embeddings
+    MODELS = jsonencode({ for m in local.models : m => {
+      target = data.google_cloud_run_v2_service.model_proxy[m].uri, platforms = local.model_platforms[m]
+    } })
   }
+}
+
+# The CORS proxy of each other model (infra/modules/model names it "<gateway_id>-proxy"). Its run.invoker for the
+# STT API service account is in that model's main.tf (proxy_invokers).
+data "google_cloud_run_v2_service" "model_proxy" {
+  for_each = local.models
+
+  project  = var.project_id
+  location = var.region
+  name     = "${local.model_dirs[each.key]}-proxy"
 }
 
 module "stt_api" {

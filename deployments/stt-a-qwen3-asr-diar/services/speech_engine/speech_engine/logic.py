@@ -69,6 +69,7 @@ class Job:
     words: bool
     known: list[KnownSpeaker] = field(default_factory=list)
     num_speakers: int | None = None
+    vad: bool = False  # STT-B: faster-whisper vad_filter. STT-A ignores it.
 
 
 @dataclass
@@ -85,12 +86,18 @@ class Word:
     end: float
 
 
-def _language(codes) -> str | None:
+def _language(codes, languages=None) -> str | None:
+    """1 code -> the STT-A language name, or with `languages` (a set of base codes, STT-B) the base code."""
     if codes is not None and not isinstance(codes, list):
         raise BadRequest("language_codes must be a list")
     if not codes or len(codes) != 1:
         return None
     code = str(codes[0]).lower()
+    if languages is not None:
+        base = code.split("-")[0]
+        if base not in languages:
+            raise BadRequest(f"unsupported language code: {codes[0]}")
+        return base
     name = LANGS.get(code) or LANGS.get(code.split("-")[0])
     if not name:
         raise BadRequest(f"unsupported language code: {codes[0]}")
@@ -158,7 +165,8 @@ def _known(items, audio_bucket: str, embedding_model, own_model: str) -> list[Kn
     return out
 
 
-def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000, own_model: str = "") -> Job:
+def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000, own_model: str = "",
+                  languages=None) -> Job:
     if not isinstance(body, dict):
         raise BadRequest("body must be a JSON object")
     items = body.get("input")
@@ -188,10 +196,39 @@ def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000, ow
     n = tc.get("num_speakers")
     if n is not None and (type(n) is not int or not 1 <= n <= 8):
         raise BadRequest("num_speakers must be an integer from 1 to 8")
-    return Job(data=data, uri=uri, language=_language(tc.get("language_codes")),
+    vad = tc.get("vad", False)
+    if not isinstance(vad, bool):
+        raise BadRequest("vad must be true or false")
+    return Job(data=data, uri=uri, language=_language(tc.get("language_codes"), languages),
                diarize=mode.get("diarization_mode") == "speaker", words="word" in grans,
                known=_known(tc.get("known_speakers"), audio_bucket, tc.get("embedding_model"), own_model),
-               num_speakers=n)
+               num_speakers=n, vad=vad)
+
+
+def predict_to_interactions(body) -> dict:
+    """Vertex AI predict body {"instances": [{"audio_uri", "language"?}], "parameters": {...}} -> 1 Interactions body.
+    parse_request checks the result (URI allow-list included). 1 instance only: 1 GPU, 1 request at a time."""
+    if not isinstance(body, dict):
+        raise BadRequest("body must be a JSON object")
+    items = body.get("instances")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        raise BadRequest("instances must hold exactly 1 object")
+    uri = items[0].get("audio_uri")
+    if not isinstance(uri, str) or not uri:
+        raise BadRequest("the instance has no audio_uri")
+    params = {} if body.get("parameters") is None else body["parameters"]
+    if not isinstance(params, dict):
+        raise BadRequest("parameters must be an object")
+    flags = {k: params.get(k, d) for k, d in (("diarization", True), ("vad", False), ("word_timestamps", True))}
+    if not all(isinstance(v, bool) for v in flags.values()):
+        raise BadRequest("diarization, vad and word_timestamps must be true or false")
+    mode = {"type": "verbatim", "timestamp_granularities": ["word"] if flags["word_timestamps"] else []}
+    if flags["diarization"]:
+        mode["diarization_mode"] = "speaker"
+    tc = {"mode": mode, "vad": flags["vad"]}
+    if items[0].get("language"):
+        tc["language_codes"] = [items[0]["language"]]
+    return {"input": [{"type": "file", "file_uri": uri}], "generation_config": {"transcription_config": tc}}
 
 
 def check_duration(seconds: float, limit: float = 1800.0) -> None:

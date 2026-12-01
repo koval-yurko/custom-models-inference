@@ -6,6 +6,7 @@ The STT tab keeps every uploaded audio file and every transcript run (specs: `do
 
 - `stt-upload` sends `POST /v1beta/uploads` (with `name`), the signed `PUT`, then `POST /v1beta/files/<id>/transcribe`. The file card appears with 1 version and `no reference`, and the URL gets the file id and the version id.
 - `stt-again` sends `transcribe` again with the values of "＋ New run" (label), and a new card appears at the top of the history. The URL selects it.
+- `stt-model` (STT-B, spec `docs/specs/2026-11-28-stt-b-design.md`): with 2 or more entries in `features.models`, "＋ New run" has a `Model` select (`STT-A Qwen3-ASR`, `STT-B Whisper turbo`). A model other than STT-A also shows a `VAD` checkbox. `transcribe` gets `model` (and `vad: true` when ticked). The version card shows the model, for example `stt-b +VAD`.
 - `stt-compare` shows the selected version and 1 ticked version (`Compare <time>`) side by side.
 - `stt-link` opens a copied URL in a new tab and shows the same file, row and tab.
 - `stt-rename` without a reference: saves names for the speakers of 1 version (`PUT .../versions/<id>/names`) from the Transcript tab.
@@ -38,7 +39,8 @@ Steps:
 
 - **Open the tab.** Run `browser_new_tab` with `<ui_url>#/stt-mock` and `browser_wait` for `Drop an audio file`. Before the key is entered, the tab shows `Scores: Error: HTTP 403: bad key`. This is expected.
 - **Upload (state 1).** Enter the key, then run `browser_upload` on the textbox `Upload a file` with `<run_dir>/stt-small.wav`, and `browser_wait` for `mock run 1`. The card shows `no reference`. The history shows the dashed `＋ Add reference`, no score chip. The work area has only the tab `Transcript` and the name fields.
-- **Again.** Click `＋ New run`, type `t2` in `Label`, click `Transcribe`, and `browser_wait` for `mock run 2`. `mock.log` has `transcribe {"diarization":true,"label":"t2"}`.
+- **Again.** Click `＋ New run`, type `t2` in `Label`, click `Transcribe`, and `browser_wait` for `mock run 2`. `mock.log` has `transcribe {"diarization":true,"label":"t2","model":"stt-a"}`.
+- **Model (STT-B).** Click `＋ New run`, select `STT-B Whisper turbo` in `Model`, tick `VAD`, click `Transcribe`, and `browser_wait` for `stt-b +VAD`. `mock.log` has `"model":"stt-b","vad":true`.
 - **Reference (state 3).** Click the `📌 ＋ Add reference` row. Run `browser_upload` on `Import a reference` with the Speechmatics file; the editor page shows 1 card per turn, for example `S1` with `00:00:00.1 – 00:00:03.0` and `Hello there.` Click `Save`, and `browser_wait` for `✓ saved`. Click `← Back`: the tabs `Evaluation` and `Speakers` and the button `✎ Edit reference` show, and each card has a `cpWER` chip.
 - **Speakers.** In `Speakers`, replace `Reference name of S1` with `Alice` and click `Rename in reference`; the match of `spk_1` becomes `Alice`. Click `Use the matches`, then `Save`. `mock.log` has 1 `PUT .../names` line.
 - **Reload.** Reload the page on `.../ref/speakers?v=<id>`. The same tab and version show.

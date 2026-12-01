@@ -34,7 +34,7 @@ run "stt_api_service" {
   command = apply
 
   assert {
-    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.5.0"
+    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.6.0"
     error_message = "the STT API service runs its own image from the models repo (services/stt_api/cloudbuild.yaml)"
   }
   assert {
@@ -57,12 +57,20 @@ run "stt_api_service" {
     condition = local.stt_api_env == {
       AUDIO_BUCKET = "p-stt-audio"
       SA_EMAIL     = module.stt_api.service_account_email
-      IMAGE_TAG    = "0.2.7"
+      IMAGE_TAG    = "0.2.8"
       TARGET       = module.model.proxy_url
       PLATFORMS    = join(",", module.model.serving_platforms) # the platforms that serve in deploy.yaml
       DIARIZATION  = "pyannote/speaker-diarization-community-1"
+      # deploy.yaml models: the other STT models, each with its proxy (found by name) and its serving platforms
+      MODELS = jsonencode({ for m in local.models : m => {
+        target = data.google_cloud_run_v2_service.model_proxy[m].uri, platforms = local.model_platforms[m]
+      } })
     }
     error_message = "the STT API service calls the GPU through the CORS proxy; a path prefix picks the platform"
+  }
+  assert {
+    condition     = [for m in output.ui.features.models : m.id] == concat(["stt-a"], sort(tolist(local.models)))
+    error_message = "the UI gets stt-a first, then the models of deploy.yaml"
   }
   assert {
     condition     = module.model.proxy_extra_invoker_count == 1

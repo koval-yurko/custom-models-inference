@@ -1,0 +1,11 @@
+# torch 2.9.1 and torchaudio come from the base image (pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime). The Dockerfile
+# holds them with a pip constraint, so pyannote.audio does not replace them.
+faster-whisper==1.2.1
+# CTranslate2 4.5+ needs CUDA 12 and cuDNN 9: the base image has both (torch wheels bring them as nvidia-* packages).
+ctranslate2==4.9.1
+pyannote.audio==4.1.1
+# torchcodec 0.8 matches torch 2.9 (as STT-A). Pyannote needs it only for file input; the app gives it a waveform.
+torchcodec==0.8.1
+google-cloud-storage==3.17.1
+fastapi==0.165.0
+uvicorn==0.55.0

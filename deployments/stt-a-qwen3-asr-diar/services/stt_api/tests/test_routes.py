@@ -6,6 +6,7 @@ from unittest import mock
 
 from stt_api import bucket
 from stt_api import routes
+from tests import fakes
 from tests.fakes import FID, FID2, V1, V2, GEMINI, FakeStore, FakeGpu, stored_file, call
 
 
@@ -201,3 +202,35 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(deletes[0], f"files/{FID}/audio", "audio first: a half-deleted file is not in the list")
         self.assertEqual(call("DELETE", f"/v1beta/files/{FID}", None, store)[0], 404)
         self.assertEqual(call("DELETE", "/v1beta/files/not-a-uuid", None, store)[0], 400)
+
+
+class ModelChoiceTest(unittest.TestCase):
+    def cfg(self):
+        return {**fakes.cfg(), "models": {"stt-b": {"target": "https://proxy-b", "platforms": ["modal", "vertex"]}}}
+
+    def run_transcribe(self, path, body):
+        store, gpu = FakeStore(), FakeGpu()
+        stored_file(store)
+        code, v = routes.route("POST", path, body, store, gpu, self.cfg(), lambda: datetime(2026, 11, 28, tzinfo=timezone.utc))
+        return code, v, gpu
+
+    def test_stt_b_target_and_settings(self):
+        code, v, gpu = self.run_transcribe(f"/vertex/v1beta/files/{FID}/transcribe", {"model": "stt-b", "vad": True})
+        self.assertEqual(code, 201)
+        self.assertEqual(gpu.calls[0][0], "https://proxy-b/vertex/v1beta/interactions")
+        self.assertEqual(v["settings"]["model"], "stt-b")
+
+    def test_platform_that_stt_b_does_not_serve_uses_its_first(self):
+        _, _, gpu = self.run_transcribe(f"/runpod/v1beta/files/{FID}/transcribe", {"model": "stt-b"})
+        self.assertEqual(gpu.calls[0][0], "https://proxy-b/modal/v1beta/interactions")
+
+    def test_no_model_keeps_stt_a(self):
+        _, _, gpu = self.run_transcribe(f"/runpod/v1beta/files/{FID}/transcribe", {})
+        self.assertEqual(gpu.calls[0][0], "https://proxy/runpod/v1beta/interactions")
+        # a platform only STT-B serves: STT-A uses its own first platform
+        _, _, gpu = self.run_transcribe(f"/modal/v1beta/files/{FID}/transcribe", {})
+        self.assertEqual(gpu.calls[0][0], "https://proxy/vertex/v1beta/interactions")
+
+    def test_unknown_model_is_400(self):
+        code, _, gpu = self.run_transcribe(f"/v1beta/files/{FID}/transcribe", {"model": "stt-x"})
+        self.assertEqual((code, gpu.calls), (400, []))

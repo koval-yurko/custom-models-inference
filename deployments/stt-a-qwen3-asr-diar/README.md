@@ -14,6 +14,7 @@ Speech to text with a speaker for each word, behind the Gemini 3.5 Transcribe co
   - `POST /v1beta/uploads` and `/v1beta/files...` go to the CPU STT API service `stt-a-qwen3-asr-diar-api` (`services/stt_api/`, own small image). It gives signed `PUT` URLs (15 minutes, up to 500 MB) for `gs://<project_id>-stt-audio/files/<id>/audio`, lists the files, and keeps the transcript history. "Transcribe again" calls the GPU through the CORS proxy (`<proxy>/<platform>/v1beta/interactions`; the path prefix picks the platform) with a signed `GET` URL of the audio, and saves the answer as a new version. The files are the same on both platforms.
 - Files and versions are kept until a user deletes them (no automatic delete). The UI and `DELETE /v1beta/files/<id>`, `.../versions/<version_id>` and `.../reference` delete them. Only runs of `POST /v1beta/files/<id>/transcribe` are saved. A direct `/v1beta/interactions` call is not saved, so test scripts use `transcribe`.
 - The test UI has a tab for it (type `stt`): the files list, the versions of a file, "Transcribe again" with a label, and 2 versions side by side.
+- STT-B: `deploy.yaml` `models: [stt-b]` connects [STT-B (Whisper turbo)](../stt-b-whisper-turbo-fastapi/README.md) to this files flow. The STT API service then gets the STT-B proxy (`MODELS` env, from the STT-B `deploy.yaml` and the proxy found by name), and the STT tab gets a `Model` select and a `VAD` checkbox. Apply STT-B first. The speech engine also serves `POST /predict` (the Vertex AI `instances` format, see the STT-B README); on Vertex AI, STT-A has a fixed `:rawPredict` route, so `/predict` works there only through STT-B.
 - Evaluation: see [Evaluation](#evaluation). A reference transcript per file gives each version a WER, cpWER and DER score, and the UI shows the mean per setup.
 
 ## Code layout
@@ -55,7 +56,7 @@ The main flow is upload, then transcribe: `stt_api` stores the file and calls `s
 | `GET /v1beta/files/<id>/reference` | - | The reference, or `404` when the file has none |
 | `GET /v1beta/files/<id>/versions/<version_id>/score` | - | `wer`, `cpwer`, `mapping` (`{"spk_1": "Alice"}`), `der` (`{der, missed, false_alarm, confusion}` or `null`), `ref_speakers`, `hyp_speakers`, `speed`, `setup`. `404` without a reference |
 | `GET /v1beta/scores` | - | `{"rows": [1 score per version of each file with a reference], "setups": [{setup, files, versions, wer, cpwer, der}]}` |
-| `POST /v1beta/files/<id>/transcribe` | `{"language_codes"?: ["en"], "diarization"?: true, "label"?: "...", "speakers"?: true \| false \| ["<speaker id>"], "num_speakers"?: 1..8}` | `201` with the new version. With `diarization`, the speaker library is used by default (`speakers: true`). A GPU `429` (cold start) or error comes back as is, and nothing is saved |
+| `POST /v1beta/files/<id>/transcribe` | `{"language_codes"?: ["en"], "diarization"?: true, "label"?: "...", "speakers"?: true \| false \| ["<speaker id>"], "num_speakers"?: 1..8, "model"?: "stt-a" \| "stt-b", "vad"?: false}` | `201` with the new version. With `diarization`, the speaker library is used by default (`speakers: true`). `model` picks the GPU model (default `stt-a`; `stt-b` only with `models: [stt-b]` in `deploy.yaml`). A path platform that the model does not serve uses its first platform. A GPU `429` (cold start) or error comes back as is, and nothing is saved |
 | `GET /v1beta/speakers` | - | `{"speakers": [{"id", "name", "created", "samples": [{"id", "file_id", "file_name", "version_id", "start", "end", "seconds", "created"}]}]}`. Only samples with a clip |
 | `POST /v1beta/speakers` | `{"name": "Alice"}` (1 to 40 chars) | `201` with the new speaker |
 | `PUT /v1beta/speakers/<id>` | `{"name": "Alice B."}` | The speaker with the new name |
@@ -94,10 +95,10 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
    ```sh
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
      --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.7 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.8 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.5.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.0 --region=$GCP_REGION
    ```
 4. Apply. Step 1 (`hcp-sync.py`) made the Runpod secrets `slack_bot_token` and `slack_channel` (see [Runpod (own images: Slack from the container)](../../infra/README.md#runpod-own-images-slack-from-the-container)). Without them, the worker sends no Slack message. The apply makes the Vertex AI endpoint, the Runpod volume, template and endpoint, the gateway, the CORS proxy, the STT API service and the Slack alerts.
    ```sh
@@ -126,14 +127,14 @@ Use these steps after a code change. Run the commands from the repo root. The sp
    ```sh
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
      --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.7 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.8 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.5.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.0 --region=$GCP_REGION
    gcloud artifacts docker images list $GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/models --include-tags \
      --filter="package~stt-a-qwen3-asr-diar" --format="table(package,tags)"
    ```
-   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.7` and `stt-a-qwen3-asr-diar-api` with tag `0.5.0`.
+   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.8` and `stt-a-qwen3-asr-diar-api` with tag `0.6.0`.
 2. Undeploy the GPU model. The model upload holds the image tag, so a new image needs a new upload.
    ```sh
    ./scripts/deploy.py undeploy deployments/stt-a-qwen3-asr-diar
@@ -264,7 +265,7 @@ curl -s "$GW/v1beta/files/$ID/versions/$V/score" -H "x-api-key: $KEY" | python3 
 curl -s "$GW/v1beta/scores" -H "x-api-key: $KEY" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['setups'], indent=1))"
 ```
 
-Expected: `200` for the `PUT`. The newest version has a `setup` with `image_tag` `0.2.7` and `platform`. The score has `wer`, `cpwer`, `der`, `mapping` (`spk_1` to `Alice`) and `speed`. `scores` has 1 row per setup.
+Expected: `200` for the `PUT`. The newest version has a `setup` with `image_tag` `0.2.8` and `platform`. The score has `wer`, `cpwer`, `der`, `mapping` (`spk_1` to `Alice`) and `speed`. `scores` has 1 row per setup.
 
 Delete a stored file with all its versions and its reference: `curl -s -X DELETE "$GW/v1beta/files/$ID" -H "x-api-key: $KEY"`. Expected: `200` and `{"deleted": "<id>"}`. The same works for `.../versions/$V` and `.../reference`. There is no undo.
 

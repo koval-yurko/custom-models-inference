@@ -194,8 +194,9 @@ http.createServer(async (req, res) => {
     }
     const v = { id: `${stamp}-${crypto.randomUUID().slice(0, 4)}`, file_id: id, created: now.toISOString().slice(0, 19) + "Z", label: j.label ?? "", image_tag: "mock",
       settings: { language_codes: j.language_codes ?? [], diarization: !!j.diarization, ...(j.diarization && j.num_speakers ? { num_speakers: j.num_speakers } : {}),
-        ...(known.length ? { known_speakers: known.map((p) => ({ id: p.id, samples: p.samples.filter((x) => x.audio).map((x) => x.id) })) } : {}) },
-      run_seconds: 0.3, setup: MOCK_SETUP, response };
+        ...(known.length ? { known_speakers: known.map((p) => ({ id: p.id, samples: p.samples.filter((x) => x.audio).map((x) => x.id) })) } : {}),
+        ...(j.model ? { model: j.model } : {}), ...(j.vad !== undefined ? { vad: j.vad } : {}) },
+      run_seconds: 0.3, setup: j.model === "stt-b" ? { ...MOCK_SETUP, asr: "mock-whisper", aligner: "" } : MOCK_SETUP, response };
     f.versions.push(v);
     return json(201, v);
   }

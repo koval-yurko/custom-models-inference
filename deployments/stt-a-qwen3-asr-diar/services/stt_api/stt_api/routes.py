@@ -1,5 +1,6 @@
 """The route table of the STT API service. Every path can start with a platform id (/runpod/v1beta/...): it picks the
-GPU platform of "transcribe". A path without one uses the default platform (the first in cfg["platforms"]). route() maps (method, path, body) to (HTTP status, JSON answer).
+GPU platform of "transcribe". A path without one uses the default platform (the first platform of the model).
+The transcribe body picks the model ("model": "stt-a" or "stt-b"; default stt-a). route() maps (method, path, body) to (HTTP status, JSON answer).
 Ids are checked before any store call. The store, the GPU call and the clock come in as arguments, so tests use fakes.
 
   POST /v1beta/uploads                                  signed PUT URL for gs://$AUDIO_BUCKET/files/<id>/audio
@@ -44,7 +45,9 @@ def _json(data):
 def route(method, path, body, store, gpu, cfg, now):
     """All route logic. Returns (HTTP status, JSON answer). Ids are checked before any store call."""
     parts = path.split("?")[0].strip("/").split("/")
-    platform = parts.pop(0) if parts[0] in cfg["platforms"] else cfg["platforms"][0]
+    # stt-a: TARGET and PLATFORMS. Other models (stt-b): cfg["models"] from the MODELS env (stt_api.tf).
+    models = {"stt-a": {"target": cfg["target"], "platforms": cfg["platforms"]}, **cfg.get("models", {})}
+    prefix = parts.pop(0) if parts[0] in {p for m in models.values() for p in m["platforms"]} else None
     if method == "POST" and parts == ["v1beta", "uploads"]:
         try:
             name, mime, size = check_request(body)
@@ -147,11 +150,14 @@ def route(method, path, body, store, gpu, cfg, now):
         audio_url = signed_get(cfg["bucket"], base + "audio", cfg["sa_email"], now(), cfg["sign"])
         ids, use, _ = check_speakers(body) if isinstance(body, dict) else (None, False, None)
         known = speakers.known_speakers(store, cfg, now(), ids) if use and body.get("diarization") is True else []
-        req, settings = gpu_request(audio_url, body, known, cfg["diarization"])
+        req, settings = gpu_request(audio_url, body, known, cfg["diarization"], frozenset(models))
     except ValueError as e:
         return 400, error(str(e))
+    m = models[settings.get("model", "stt-a")]
+    # shortcut: the UI platform picker lists the STT-A platforms. A platform the model does not serve uses its first.
+    platform = prefix if prefix in m["platforms"] else m["platforms"][0]
     t, t0 = now(), time.monotonic()
-    status, data = gpu(f"{cfg['target']}/{platform}/v1beta/interactions", req)
+    status, data = gpu(f"{m['target']}/{platform}/v1beta/interactions", req)
     if status != 200:
         return status, _json(data) or error(data.decode(errors="replace")[:500], status)
     answer_json = _json(data)

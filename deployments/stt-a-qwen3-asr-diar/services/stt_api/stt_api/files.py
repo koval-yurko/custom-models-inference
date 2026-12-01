@@ -62,10 +62,15 @@ def check_speakers(body):
     return (pick if isinstance(pick, list) else None), pick is not False, n
 
 
-def gpu_request(file_uri, body, known=None, embedding_model=""):
-    """Body of POST /transcribe -> (GPU request body, settings to store). known: the known_speakers list (speakers.py)."""
+def gpu_request(file_uri, body, known=None, embedding_model="", models=frozenset({"stt-a"})):
+    """Body of POST /transcribe -> (GPU request body, settings to store). known: the known_speakers list (speakers.py).
+    model (stt-a, stt-b) and vad are stored only when the body sets them, so older settings keep their shape."""
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
+    if "model" in body and body["model"] not in models:
+        raise ValueError(f"model must be one of: {', '.join(sorted(models))}")
+    if not isinstance(body.get("vad", False), bool):
+        raise ValueError("vad must be true or false")
     codes, diarize = body.get("language_codes", []), body.get("diarization", False)
     if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
         raise ValueError("language_codes must be a list of strings")
@@ -85,6 +90,10 @@ def gpu_request(file_uri, body, known=None, embedding_model=""):
     if diarize and known:
         tc["known_speakers"], tc["embedding_model"] = known, embedding_model
         settings["known_speakers"] = [{"id": k["id"], "samples": [s["id"] for s in k["samples"]]} for k in known]
+    if "vad" in body:
+        settings["vad"] = tc["vad"] = body["vad"]
+    if "model" in body:  # the STT API picks the target by model; the GPU service does not read it
+        settings["model"] = body["model"]
     return ({"input": [{"type": "file", "file_uri": file_uri}], "generation_config": {"transcription_config": tc}},
             settings)
 

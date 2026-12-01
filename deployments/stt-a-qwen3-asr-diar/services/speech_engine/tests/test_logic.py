@@ -5,6 +5,7 @@ from pathlib import Path
 from speech_engine.logic import (
     ALIGNER_LANGS, LANGS, WEIGHTS_COPY_ROOT, BadRequest, Job, Turn, Word, build_response, check_duration,
     error_body, estimate_words, fmt_offset, label_speakers, longest_clip, make_turns, parse_request,
+    predict_to_interactions,
     weights_root,
 )
 
@@ -194,3 +195,38 @@ class LogicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VadLanguagesPredictTest(unittest.TestCase):
+    def test_vad_option(self):
+        self.assertFalse(parse_request(body(), "B").vad)
+        self.assertTrue(parse_request(body(tc={"vad": True}), "B").vad)
+        with self.assertRaises(BadRequest):
+            parse_request(body(tc={"vad": "yes"}), "B")
+
+    def test_own_language_list(self):
+        whisper = frozenset({"en", "pl", "pt"})
+        self.assertEqual(parse_request(body(tc={"language_codes": ["pl"]}), "B", languages=whisper).language, "pl")
+        self.assertEqual(parse_request(body(tc={"language_codes": ["PT-br"]}), "B", languages=whisper).language, "pt")
+        with self.assertRaises(BadRequest):
+            parse_request(body(tc={"language_codes": ["xx"]}), "B", languages=whisper)
+        self.assertEqual(lang(["en"]), "English")  # the default keeps the STT-A names
+
+    def test_predict_to_interactions(self):
+        b = predict_to_interactions({"instances": [{"audio_uri": "gs://B/x", "language": "en"}],
+                                     "parameters": {"diarization": True, "vad": True}})
+        j = parse_request(b, "B")
+        self.assertEqual((j.uri, j.language, j.diarize, j.words, j.vad), ("gs://B/x", "English", True, True, True))
+        j = parse_request(predict_to_interactions({"instances": [{"audio_uri": "gs://B/x"}]}), "B")
+        self.assertEqual((j.diarize, j.words, j.vad, j.language), (True, True, False, None))
+        j = parse_request(predict_to_interactions({"instances": [{"audio_uri": "gs://B/x"}],
+                                                   "parameters": {"diarization": False, "word_timestamps": False}}), "B")
+        self.assertEqual((j.diarize, j.words), (False, False))
+        bad = [None, {}, {"instances": []}, {"instances": [{"audio_uri": "gs://B/x"}] * 2}, {"instances": [{}]},
+               {"instances": ["gs://B/x"]}, {"instances": [{"audio_uri": "gs://B/x"}], "parameters": []},
+               {"instances": [{"audio_uri": "gs://B/x"}], "parameters": {"vad": "yes"}}]
+        for b in bad:
+            with self.assertRaises(BadRequest, msg=b):
+                predict_to_interactions(b)
+        with self.assertRaises(BadRequest):  # the allow-list still applies
+            parse_request(predict_to_interactions({"instances": [{"audio_uri": "gs://other/x"}]}), "B")

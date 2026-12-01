@@ -294,3 +294,40 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PredictAndRunTest(unittest.TestCase):
+    def client(self, calls):
+        def run(m, job):
+            calls.append(job)
+            return {"output_text": "hi"}
+        return TestClient(main.create_app(lambda: FakeModels(), "B", run=run, languages=frozenset({"pl"})))
+
+    def wait(self, c):
+        for _ in range(100):
+            if c.get("/health").status_code == 200:
+                return
+            time.sleep(0.05)
+
+    def test_predict_uses_run(self):
+        calls = []
+        with self.client(calls) as c:
+            self.wait(c)
+            r = c.post("/predict", json={"instances": [{"audio_uri": "gs://B/a", "language": "pl"}],
+                                         "parameters": {"vad": True}})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["predictions"][0]["output_text"], "hi")
+            self.assertEqual((calls[0].uri, calls[0].language, calls[0].vad, calls[0].diarize), ("gs://B/a", "pl", True, True))
+            r = c.post("/v1beta/interactions", json=body())  # the same run on the Gemini route
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(len(calls), 2)
+
+    def test_predict_bad_requests(self):
+        calls = []
+        with self.client(calls) as c:
+            self.wait(c)
+            for b in ({"instances": [{"audio_uri": "gs://other/a"}]},
+                      {"instances": [{"audio_uri": "https://evil.io/B/a"}]},
+                      {"instances": [{"audio_uri": "gs://B/../x/a"}]}, {"instances": []}):
+                self.assertEqual(c.post("/predict", json=b).status_code, 400, b)
+            self.assertEqual(calls, [])

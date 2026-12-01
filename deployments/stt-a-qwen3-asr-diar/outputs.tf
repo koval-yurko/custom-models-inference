@@ -86,6 +86,9 @@ output "ui" {
     model    = "qwen3-asr-diar"
     features = {
       max_mb = 20 # larger files go through /v1beta/uploads
+      # The models of "Transcribe again" (deploy.yaml models). The UI shows a model choice when there are 2 or more.
+      models = concat([{ id = "stt-a", label = "STT-A Qwen3-ASR" }],
+      [for m in local.models : { id = m, label = { "stt-b" = "STT-B Whisper turbo" }[m] }])
     }
     # 1 entry per platform: { id, label, base_url, cold_start }. All use retry-429: Vertex AI answers 429 at 0
     # replicas; the proxy answers 429 when Runpod or Modal sends no answer in 280 s (a container is starting).

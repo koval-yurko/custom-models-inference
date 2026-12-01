@@ -72,5 +72,7 @@ def main():
              "platforms": os.environ["PLATFORMS"].split(","),
              # The embedding model of the GPU service (its SETUP_DIARIZATION): cached sample embeddings are kept per model.
              "diarization": os.environ.get("DIARIZATION", ""),
+             # MODELS: the other STT models, {"stt-b": {"target": <proxy URL>, "platforms": [...]}} (stt_api.tf).
+             "models": json.loads(os.environ.get("MODELS") or "{}"),
              "sign": sign_blob(os.environ["SA_EMAIL"])}
     ThreadingHTTPServer(("", int(os.environ.get("PORT", "8080"))), H).serve_forever()

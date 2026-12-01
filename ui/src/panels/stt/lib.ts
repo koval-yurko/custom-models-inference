@@ -8,13 +8,22 @@ export interface WordInfo {
 }
 export interface FileRow { id: string; name: string; mime_type: string; size_bytes: number; created: string; versions: number; latest: string | null; reference?: boolean }
 export interface Setup { asr: string; aligner: string; diarization: string; image_tag: string }
-export interface Summary { id: string; created: string; label: string; image_tag: string; run_seconds: number; settings: { language_codes: string[]; diarization: boolean; num_speakers?: number; known_speakers?: { id: string; samples: string[] }[] }; setup?: Setup | null; text_chars: number; speakers: number }
+export interface Summary { id: string; created: string; label: string; image_tag: string; run_seconds: number; settings: { language_codes: string[]; diarization: boolean; num_speakers?: number; known_speakers?: { id: string; samples: string[] }[]; model?: string; vad?: boolean }; setup?: Setup | null; text_chars: number; speakers: number }
 export interface RefTurn { speaker: string; text: string; start?: string | number; end?: string | number }
 export interface Reference { language: string; turns: RefTurn[] }
 export interface Score { setup: string; wer: number; cpwer: number; der: { der: number; missed: number; false_alarm: number; confusion: number } | null; mapping: Record<string, string>; ref_speakers: number; hyp_speakers: number; speed: number | null }
 export interface SetupRow { setup: string; versions: number; files: number; wer: number | null; cpwer: number | null; der: number | null }
 export type Names = Record<string, string>; // per version: {"spk_1": "Alice"} (PUT .../versions/<id>/names)
 export interface Version extends Omit<Summary, "text_chars" | "speakers"> { names?: Names; response: { output_text?: string; steps?: { content?: { annotations?: WordInfo[] }[] }[] } }
+
+// "＋ New run" form. model and vad: STT-B (docs/specs/2026-11-28-stt-b-design.md); the model choice shows with 2+ models.
+export interface SttModel { id: string; label: string }
+
+/** features.models of the ui output (deployments/stt-a-qwen3-asr-diar/outputs.tf): [{id, label}]. */
+export function sttModels(features: Record<string, unknown>): SttModel[] {
+  const m = features.models;
+  return Array.isArray(m) ? m.filter((x): x is SttModel => typeof x?.id === "string" && typeof x?.label === "string") : [];
+}
 
 export const LANGS = ["zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "hu", "mk", "ro"];
 // The files service accepts only these types. Browsers give other names (audio/x-m4a) or none.

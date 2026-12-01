@@ -1,0 +1,67 @@
+output "endpoint_id" {
+  description = "Numeric Vertex AI endpoint ID."
+  value       = module.model.vertex_endpoint_id
+}
+
+output "endpoint_dns" {
+  description = "Dedicated Vertex AI endpoint DNS."
+  value       = module.model.vertex_endpoint_dns
+}
+
+output "image" {
+  description = "Image name and tag in the models repo. services/whisper_engine/cloudbuild.yaml must push this tag before apply and deploy."
+  value       = "stt-b-whisper-turbo-fastapi:${var.image_tag}"
+}
+
+# scripts/platforms/vertex.py reads this output.
+output "vertex" {
+  value = module.model.vertex
+}
+
+# scripts/platforms/modal.py reads this output.
+output "modal" {
+  value = module.model.modal
+}
+
+# scripts/deploy.py reads these outputs.
+output "platforms" {
+  description = "Platform ids in order. The first one is the default."
+  value       = module.model.serving_platforms # serve = false platforms are left out
+}
+
+output "targets" {
+  description = "Platform id -> target (url, auth, post_apply, ...)."
+  value       = module.model.targets
+}
+
+output "gateway_url" {
+  description = "Public gateway URL. Calls need the x-api-key header (infra/core output api_key)."
+  value       = module.model.gateway_url
+}
+
+output "gateway_id" {
+  description = "Gateway ID."
+  value       = module.model.gateway_id
+}
+
+output "gateway_region" {
+  description = "Gateway region."
+  value       = module.model.gateway_region
+}
+
+output "api_config" {
+  description = "Full API config name."
+  value       = module.model.api_config
+}
+
+output "gateway_address" {
+  description = "State address of the gateway."
+  value       = "module.model.${module.model.gateway_address}"
+}
+
+output "proxy_url" {
+  description = "CORS proxy URL (private). The STT-A STT API service calls <proxy_url>/<platform>/v1beta/interactions."
+  value       = module.model.proxy_url
+}
+
+# No output "ui": STT-B has no own tab. The STT-A tab runs it (model choice "stt-b").

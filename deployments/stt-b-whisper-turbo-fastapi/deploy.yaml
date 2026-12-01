@@ -1,0 +1,21 @@
+# Where STT-B runs, and the settings that change most often. main.tf reads this file (yamldecode).
+# Change it, run ./scripts/check.py, then terraform plan and apply (README, "Deploy").
+#
+# platforms: a list, in order. The first platform that serves is the default for the paths without a prefix.
+# serve: false keeps the resources of a platform but gives it no route. See infra/README.md, "deploy.yaml".
+platforms:
+  # Modal first: it had free L4s when Vertex AI had none (STT-A, 2026-11-25).
+  - id: modal
+    serve: true
+
+  - id: vertex
+    serve: true
+
+  - id: runpod
+    # false: only a template, no endpoint, no volume (no cost). To serve on Runpod, add a volume with the Pyannote
+    # weights (as STT-A: data_centers, volume_gb, scripts/runpod-weights.py) and set serve: true.
+    serve: false
+    workers_max: 0
+    flashboot: "OFF"
+    gpu_pools: [AMPERE_24, ADA_24]
+    excluded_types: []

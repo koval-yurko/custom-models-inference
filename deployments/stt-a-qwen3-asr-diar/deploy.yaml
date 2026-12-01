@@ -6,6 +6,10 @@
 # serve: false keeps the resources of a platform (Vertex AI endpoint, Runpod volume with the weights, template) but
 #   gives it no route: the proxy, the gateway and the STT API leave it out, and on Runpod no endpoint exists.
 #   To remove a platform and all its resources (also the weights on its volume), delete its entry.
+# models: other STT models that the STT API service can call ("transcribe" with "model": "<id>"), next to STT-A itself.
+#   Apply that model first (its proxy must exist). stt-b: deployments/stt-b-whisper-turbo-fastapi.
+models: [stt-b]
+
 platforms:
   # Modal first: on 2026-11-25 it was the only platform with a free GPU.
   - id: modal

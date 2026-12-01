@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
-import { LANGS, pct, refSummary, scoreTone, setupShort, vtime, type LibSpeaker, type Reference, type Score, type Summary } from "./lib";
+import { LANGS, pct, refSummary, scoreTone, setupShort, vtime, type LibSpeaker, type Reference, type Score, type SttModel, type Summary } from "./lib";
 
-/** useLibrary: send the speaker library. speakerIds: a subset of it ([] = all). numSpeakers: 0 = auto. */
-export interface NewRun { lang: string; diarize: boolean; label: string; useLibrary: boolean; speakerIds: string[]; numSpeakers: number }
-export const NEW_RUN: NewRun = { lang: "", diarize: true, label: "", useLibrary: true, speakerIds: [], numSpeakers: 0 };
+/** useLibrary: send the speaker library. speakerIds: a subset of it ([] = all). numSpeakers: 0 = auto. model, vad: STT-B. */
+export interface NewRun { lang: string; diarize: boolean; label: string; useLibrary: boolean; speakerIds: string[]; numSpeakers: number; model: string; vad: boolean }
+export const NEW_RUN: NewRun = { lang: "", diarize: true, label: "", useLibrary: true, speakerIds: [], numSpeakers: 0, model: "stt-a", vad: false };
 
-/** The body of POST /v1beta/files/<id>/transcribe. */
-export function runBody(r: NewRun) {
+/** The body of POST /v1beta/files/<id>/transcribe. model only with a model choice; vad only for a model other than STT-A. */
+export function runBody(r: NewRun, models: SttModel[] = []) {
+  const pick = models.length > 1 && models.some((m) => m.id === r.model) ? r.model : "";
   return {
     ...(r.lang ? { language_codes: [r.lang] } : {}),
     diarization: r.diarize,
     ...(r.label ? { label: r.label } : {}),
     ...(r.diarize ? { speakers: !r.useLibrary ? false : r.speakerIds.length ? r.speakerIds : true, ...(r.numSpeakers ? { num_speakers: r.numSpeakers } : {}) } : {}),
+    ...(pick ? { model: pick } : {}),
+    ...(pick && pick !== "stt-a" && r.vad ? { vad: true } : {}),
   };
 }
 
@@ -51,6 +54,7 @@ interface Props {
   run: { busy: string; startedAt?: number; error?: string };
   newRun: NewRun;
   lib: LibSpeaker[];
+  models: SttModel[];
   onNewRun: (r: NewRun) => void;
   onSelect: (row: string) => void;
   onTick: (id: string) => void;
@@ -62,7 +66,7 @@ interface Props {
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Column 2: the pinned reference row, the New run box, the run state and 1 card per version (newest first). */
-export default function History({ versions, scores, reference, row, ticked, run, newRun, lib, onNewRun, onSelect, onTick, onRun, onStop, onDelete }: Props) {
+export default function History({ versions, scores, reference, row, ticked, run, newRun, lib, models, onNewRun, onSelect, onTick, onRun, onStop, onDelete }: Props) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -100,6 +104,18 @@ export default function History({ versions, scores, reference, row, ticked, run,
         </button>
         {open && (
           <div className="stt-newrun-form">
+            {models.length > 1 && (
+              <label>
+                Model
+                <select value={newRun.model} onChange={(e) => onNewRun({ ...newRun, model: e.target.value })}>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Language
               <select value={newRun.lang} onChange={(e) => onNewRun({ ...newRun, lang: e.target.value })}>
@@ -130,6 +146,11 @@ export default function History({ versions, scores, reference, row, ticked, run,
                 </label>
                 {newRun.useLibrary && <LibraryPick lib={lib} run={newRun} onRun={onNewRun} />}
               </>
+            )}
+            {models.length > 1 && newRun.model !== "stt-a" && (
+              <label className="inline" title="faster-whisper vad_filter: skip the silence before Whisper">
+                <input type="checkbox" checked={newRun.vad} onChange={(e) => onNewRun({ ...newRun, vad: e.target.checked })} /> VAD
+              </label>
             )}
             <label>
               Label
@@ -170,7 +191,7 @@ export default function History({ versions, scores, reference, row, ticked, run,
               </button>
             </div>
             <span className="muted" title={v.setup ? JSON.stringify(v.setup) : "a version made before the setup record"}>
-              {v.label || "no label"} · {setupShort(v.setup)} · {v.speakers} spk{v.settings.known_speakers?.length ? ` · 🗣 ${v.settings.known_speakers.length} known` : ""} · {v.run_seconds} s
+              {v.label || "no label"} · {v.settings?.model ?? "stt-a"}{v.settings?.vad ? " +VAD" : ""} · {setupShort(v.setup)} · {v.speakers} spk{v.settings?.known_speakers?.length ? ` · 🗣 ${v.settings.known_speakers.length} known` : ""} · {v.run_seconds} s
             </span>
           </div>
         );

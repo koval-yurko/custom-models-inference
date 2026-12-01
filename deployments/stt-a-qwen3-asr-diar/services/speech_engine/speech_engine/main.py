@@ -5,6 +5,9 @@ Routes (Vertex AI: through :rawPredict, predict_route; Runpod: the load balancin
   GET  /health                while the 3 models load: 503 (Vertex AI) or 204 (Runpod), then 200
   POST /v1beta/interactions   Gemini Interactions body -> output_text + word_info annotations. Extensions in
                               transcription_config: known_speakers, embedding_model, num_speakers (speaker library)
+  POST /predict               Vertex AI body {"instances": [{"audio_uri"}], "parameters"} -> {"predictions": [answer]}
+
+STT-B (deployments/stt-b-whisper-turbo-fastapi) starts this app with its own run and language list.
 
 Run with 1 process only: each process loads all 3 models. Spec: docs/specs/2026-11-21-stt-a-design.md.
 """
@@ -21,7 +24,7 @@ from typing import Callable
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from speech_engine.logic import BadRequest, error_body, parse_request
+from speech_engine.logic import BadRequest, error_body, parse_request, predict_to_interactions
 from speech_engine.pipeline import Models, transcribe
 
 try:  # registers Qwen3-ASR in the vLLM model registry, also in a vLLM engine process made with spawn
@@ -57,7 +60,7 @@ def port(environ) -> int:
     return int(environ.get("PORT") or environ.get("AIP_HTTP_PORT") or "8080")
 
 
-def create_app(load: Callable[[], Models], audio_bucket: str) -> FastAPI:
+def create_app(load: Callable[[], Models], audio_bucket: str, run: Callable = transcribe, languages=None) -> FastAPI:
     state: dict = {"models": None}
     title = os.environ.get("SLACK_TITLE", "STT-A")
     lock = asyncio.Lock()  # 1 request at a time on the GPU
@@ -97,8 +100,7 @@ def create_app(load: Callable[[], Models], audio_bucket: str) -> FastAPI:
             return JSONResponse({"status": "loading"}, status_code=503)
         return {"status": "ok"}
 
-    @app.post("/v1beta/interactions")
-    async def interactions(request: Request):
+    async def answer(request: Request, to_body=lambda b: b, wrap=lambda a: a):
         m = state["models"]
         if m is None:
             return JSONResponse(error_body("models are loading", 503), status_code=503)
@@ -107,15 +109,22 @@ def create_app(load: Callable[[], Models], audio_bucket: str) -> FastAPI:
         except ValueError as e:
             return JSONResponse(error_body(f"body is not valid JSON: {e}"), status_code=400)
         try:
-            job = parse_request(body, audio_bucket, own_model=SETUP["diarization"])
+            job = parse_request(to_body(body), audio_bucket, own_model=SETUP["diarization"], languages=languages)
             async with lock:
-                return {**await asyncio.to_thread(transcribe, m, job),
-                        "setup": {**SETUP, "gpu": getattr(m, "gpu", "")}}
+                return wrap({**await asyncio.to_thread(run, m, job), "setup": {**SETUP, "gpu": getattr(m, "gpu", "")}})
         except BadRequest as e:
             return JSONResponse(error_body(str(e)), status_code=400)
         except Exception:  # noqa: BLE001 - the details go to the log only, not to the caller
             traceback.print_exc()
             return JSONResponse(error_body("internal error", 500), status_code=500)
+
+    @app.post("/v1beta/interactions")
+    async def interactions(request: Request):
+        return await answer(request)
+
+    @app.post("/predict")
+    async def predict(request: Request):
+        return await answer(request, predict_to_interactions, lambda a: {"predictions": [a]})
 
     return app
 

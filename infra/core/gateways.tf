@@ -11,6 +11,7 @@ locals {
     "llm-b-qwen35-fastapi",
     "stt-a-qwen3-asr-diar",
     "tts-b-qwen3-tts",
+    "stt-b-whisper-turbo-fastapi",
   ]
 }
 

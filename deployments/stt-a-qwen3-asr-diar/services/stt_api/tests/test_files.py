@@ -47,3 +47,16 @@ class FilesTest(unittest.TestCase):
                     {"label": 5}, []):
             with self.assertRaises(ValueError, msg=bad):
                 files.gpu_request("gs://u", bad)
+
+
+class ModelAndVadTest(unittest.TestCase):
+    def test_model_and_vad(self):
+        body, settings = files.gpu_request("gs://u", {"model": "stt-b", "vad": True}, models={"stt-a", "stt-b"})
+        self.assertTrue(body["generation_config"]["transcription_config"]["vad"])
+        self.assertEqual(settings, {"language_codes": [], "diarization": False, "model": "stt-b", "vad": True})
+        body, settings = files.gpu_request("gs://u", {}, models={"stt-a", "stt-b"})
+        self.assertNotIn("vad", body["generation_config"]["transcription_config"])
+        self.assertEqual(settings, {"language_codes": [], "diarization": False})
+        for bad in ({"model": "stt-x"}, {"model": 1}, {"vad": "yes"}):
+            with self.assertRaises(ValueError, msg=bad):
+                files.gpu_request("gs://u", bad, models={"stt-a", "stt-b"})

@@ -5,9 +5,10 @@ import { choosePlatform, hashPick, parseHash, parseModels, parseStatus, platform
 import { parseSchema } from "./panels/LlmRoutes";
 import {
   bestCpwer, hasUnsavedEdits, insertTurn, mergeTurns, resolveView, clock, draftFromVersion, formatReference, gatewayTimedOut, groupTurns, importReference, namesBody, nearestTurn, parseReference, previousScore, refSeconds,
-  refSummary, refTime, renameRefSpeaker, scoreTone, speakerCount, speakerName, speechTime, speechmaticsToReference, type Score, type Summary,
+  refSummary, refTime, renameRefSpeaker, scoreTone, speakerCount, speakerName, speechTime, speechmaticsToReference, sttModels, type Score, type Summary,
 } from "./panels/stt/lib";
 import { speechBody, voiceIds } from "./panels/Tts";
+import { NEW_RUN, runBody } from "./panels/stt/History";
 import { parseSse, readSse } from "./sse";
 
 describe("parseSse", () => {
@@ -541,5 +542,20 @@ describe("parseStatus", () => {
   });
   it("labels the platforms", () => {
     expect([platformLabel("vertex"), platformLabel("cloudrun"), platformLabel("x")]).toEqual(["Vertex AI", "Cloud Run", "x"]);
+  });
+});
+
+describe("STT model choice (STT-B)", () => {
+  const two = [{ id: "stt-a", label: "A" }, { id: "stt-b", label: "B" }];
+  const run = { ...NEW_RUN, useLibrary: false, model: "stt-b", vad: true };
+  it("reads features.models", () => {
+    expect(sttModels({ models: [...two, { id: 1 }] })).toEqual(two);
+    expect(sttModels({})).toEqual([]);
+  });
+  it("sends model and vad only with a model choice", () => {
+    expect(runBody(run, two)).toEqual({ diarization: true, speakers: false, model: "stt-b", vad: true });
+    expect(runBody({ ...run, model: "stt-a" }, two)).toEqual({ diarization: true, speakers: false, model: "stt-a" });
+    expect(runBody(run, [two[0]])).toEqual({ diarization: true, speakers: false });
+    expect(runBody({ ...run, model: "stt-x", lang: "pl", label: "l" }, two)).toEqual({ language_codes: ["pl"], diarization: true, label: "l", speakers: false });
   });
 });

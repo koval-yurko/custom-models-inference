@@ -94,7 +94,11 @@
       "base_url": "http://localhost:5181/vertex",
       "model": "qwen3-asr-diar",
       "features": {
-        "max_mb": 20
+        "max_mb": 20,
+        "models": [
+          { "id": "stt-a", "label": "STT-A Qwen3-ASR" },
+          { "id": "stt-b", "label": "STT-B Whisper turbo" }
+        ]
       },
       "platforms": [
         {

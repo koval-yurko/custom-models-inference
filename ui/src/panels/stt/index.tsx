@@ -15,7 +15,7 @@ import SpeakerLibrary from "./SpeakerLibrary";
 import Speakers from "./Speakers";
 import Transcript from "./Transcript";
 import {
-  JSON_HDR, TIMEOUT_MSG, vtime, withLibNames, bestCpwer, hasUnsavedEdits, resolveView, draftFromVersion, formatReference, gatewayTimedOut, groupTurns, importReference, mimeOf, parseReference, refSeconds, refTime, renameRefSpeaker, when, words,
+  JSON_HDR, TIMEOUT_MSG, vtime, withLibNames, sttModels, bestCpwer, hasUnsavedEdits, resolveView, draftFromVersion, formatReference, gatewayTimedOut, groupTurns, importReference, mimeOf, parseReference, refSeconds, refTime, renameRefSpeaker, when, words,
   type FileRow, type LibSample, type LibSpeaker, type Names, type RefTurn, type Reference, type Score, type SetupRow, type Summary, type Version, type View,
 } from "./lib";
 
@@ -48,6 +48,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
   const [refText, setRefText] = useState("");
   const [refLang, setRefLang] = useState("");
   const [ticked, setTicked] = useState<string[]>([]);
+  const models = sttModels(model.features);
   const [newRun, setNewRun] = useState<NewRun>(NEW_RUN);
   const [lib, setLib] = useState<LibSpeaker[]>([]);
   const [sampleTurn, setSampleTurn] = useState<SampleTurn & { version: string }>(); // the open "Save as speaker sample" box
@@ -421,7 +422,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
 
   // --- runs ---
   const transcribe = async (id: string, signal: AbortSignal, timing: Timing) => {
-    const body = runBody(newRun);
+    const body = runBody(newRun, models);
     const path = `/v1beta/files/${id}/transcribe`;
     setCurl(curlFor(model, path, body));
     setBusy("Transcribing…");
@@ -511,6 +512,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
               run={{ busy, startedAt, error: runError }}
               newRun={newRun}
               lib={lib}
+              models={models}
               onNewRun={setNewRun}
               onSelect={select}
               onTick={tickVersion}

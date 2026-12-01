@@ -1,0 +1,79 @@
+mock_provider "google" {
+  # The gateway module needs an https backend URL.
+  mock_resource "google_cloud_run_v2_service" {
+    defaults = { uri = "https://svc" }
+  }
+}
+mock_provider "google-beta" {}
+mock_provider "runpod" {
+  mock_resource "runpod_serverless_endpoint" {
+    defaults = { request_urls = { base = "https://ep1.api.runpod.ai" } }
+  }
+}
+
+# The registry credential of infra/core, found by name. The mock provider cannot fill the data source.
+override_module {
+  target  = module.model.module.runpod[0].module.registry[0]
+  outputs = { id = "reg1" }
+}
+
+override_data {
+  target = data.google_monitoring_notification_channel.slack
+  values = { name = "projects/p/notificationChannels/1" }
+}
+
+override_data {
+  target = data.google_service_account.stt_api
+  values = { email = "stt-a-qwen3-asr-diar-api@p.iam.gserviceaccount.com" }
+}
+
+variables {
+  project_id      = "p"
+  modal_workspace = "ws"
+}
+
+run "vertex_invoke_routes" {
+  command = apply
+
+  assert {
+    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.1.0"
+    error_message = "the image must come from the models repo with the image_tag"
+  }
+  assert {
+    condition     = output.vertex.model_upload.model.containerSpec.predictRoute == null && output.vertex.model_upload.model.containerSpec.invokeRoutePrefix == "/*"
+    error_message = "invoke routes: 1 endpoint serves /v1beta/interactions and /predict"
+  }
+  assert {
+    condition     = output.vertex.model_upload.model.artifactUri == "gs://p-models/stt-a-qwen3-asr-diar/pyannote/"
+    error_message = "AIP_STORAGE_URI must point at the STT-A Pyannote copy"
+  }
+  assert {
+    condition     = output.vertex.deployed_model.dedicatedResources.minReplicaCount == 0 && output.vertex.deployed_model.dedicatedResources.maxReplicaCount == 1
+    error_message = "scale to 0, at most 1 replica"
+  }
+  assert {
+    condition     = google_storage_bucket_iam_member.model_audio.bucket == "p-stt-audio" && google_storage_bucket_iam_member.model_audio.role == "roles/storage.objectViewer"
+    error_message = "the Vertex AI SA reads gs:// audio in the STT audio bucket only"
+  }
+}
+
+run "platforms_and_modal" {
+  command = apply
+
+  assert {
+    condition     = tolist(output.platforms) == tolist(["modal", "vertex"])
+    error_message = "modal and vertex serve; runpod has serve: false"
+  }
+  assert {
+    condition     = output.modal.command == ["python3", "-m", "whisper_engine.main"] && output.modal.volume == "stt-a-weights" && output.modal.hf_repos == {}
+    error_message = "Modal starts whisper_engine and reads Pyannote from the STT-A Volume, with no fill"
+  }
+  assert {
+    condition     = output.modal.env.MODEL == "/models/stt-a-qwen3-asr-diar/pyannote" && output.modal.env.SETUP_ASR == "whisper-large-v3-turbo"
+    error_message = "MODEL is the Pyannote folder on the Volume; the setup record names Whisper"
+  }
+  assert {
+    condition     = output.targets.modal.url == "https://ws--stt-b-whisper-turbo-fastapi.modal.run"
+    error_message = "the Modal URL follows the app name"
+  }
+}
