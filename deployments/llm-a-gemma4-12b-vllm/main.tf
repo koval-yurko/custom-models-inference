@@ -90,7 +90,8 @@ module "model" {
       # L4 first ($0.80/h), then A10 or A10G ($1.10/h), as STT-A and TTS-B.
       gpus     = ["L4", "A10"]
       hf_repos = { model = local.hf_repo }
-      # No Slack message on Modal: the stock vLLM server does not post to Slack (as TTS-B).
+      # The stock vLLM server has no Slack code, so scripts/platforms/modal_app.py posts "ready" and "scaled to 0".
+      slack_title = "LLM-A Gemma 4 12B on Modal"
     }
     vertex = {
       serve                 = try(local.cfg.vertex.serve, true)

@@ -509,10 +509,10 @@ A deployment with `platform_options.runpod.volume` needs its weights on the volu
 - GPU: `options.gpus` is a fallback list (default `["L4", "A10"]`). Modal tries them in this order. No region pin (a pinned region costs 1.15 to 1.75 times more). The Modal type `A10` gives a plain A10 or an A10G.
 - Size: `options.cpu` (physical cores, default 4) and `options.memory_mb` (default 32768).
 - Scale: 0 to `spec.max_replicas` containers, `scaledown_window = spec.idle_seconds` (at most 1200 s, the Modal limit). A request at 0 containers waits for the container.
-- Weights: the Modal Volume `options.volume` (default `<name>-weights`), mounted at `/models`. Env `MODEL = /models/<spec.weights.gcs_dir>`. A Volume is not pinned to a region. `scripts/platforms/modal.py` fills it from Hugging Face with `options.hf_repos` (Volume folder to repo; files that are already there are skipped).
+- Weights: the Modal Volume `options.volume` (default `<name>-weights`), mounted at `/models`. Env `MODEL = /models/<spec.weights.gcs_dir>`. A Volume is not pinned to a region. `scripts/platforms/modal.py` fills it from Hugging Face with `options.hf_repos` (Volume folder to repo; files that are already there are skipped). The folder of `spec.weights.hf_repo` gets the commit `spec.weights.revision`, so all platforms load the same weights. Other repos get their main branch.
 - Env: `spec.env`, then `PORT`, `HF_HUB_OFFLINE = "1"`, `SETUP_PLATFORM = "modal"` and `MODEL` (the container contract), `PYTHONFAULTHANDLER = "1"` (a segfault prints the Python stack of each thread), then `options.env`.
 - Thread stack: Modal runs containers with `ulimit -s unlimited`, so glibc gives each new thread only 2 MB of stack. `modal_app.py` starts the command with a 64 MB stack limit. Without it, the STT-A model load (in a thread) ended in SIGSEGV on most starts. See `docs/research/10-modal-stt-a.md`, section "Crash cause".
-- Options: `workspace` (required, the Modal workspace name, from `.env` `MODAL_PROFILE`), `command` (required), `image` (an own image for Modal only), `workdir` (default `/`), `name`, `gpus`, `cpu`, `memory_mb`, `timeout` (default 600 s: the start limit and the request limit of the Modal function), `deadline` (default 300 s: the gateway deadline and the proxy timeout of the target; a streaming gateway allows up to 3600 s), `max_inputs` (default 1: the requests that 1 container takes at the same time; set it higher only for an engine that batches requests, such as vLLM), `volume`, `hf_repos`, `env`.
+- Options: `workspace` (required, the Modal workspace name, from `.env` `MODAL_PROFILE`), `command` (required), `image` (an own image for Modal only), `workdir` (default `/`), `name`, `gpus`, `cpu`, `memory_mb`, `timeout` (default 600 s: the start limit and the request limit of the Modal function), `deadline` (default 300 s: the gateway deadline and the proxy timeout of the target; a streaming gateway allows up to 3600 s), `max_inputs` (default 1: the requests that 1 container takes at the same time; set it higher only for an engine that batches requests, such as vLLM), `volume`, `hf_repos`, `slack_title` (only for an engine without Slack code, see [Modal (Slack from the container or from the app file)](#modal-slack-from-the-container-or-from-the-app-file)), `env`.
 
 Output `target`: `{ id = "modal", label = "Modal", url = "https://<workspace>--<name>.modal.run", append_path = true, auth = "modal", cold_start = "retry-429", deadline = options.deadline (default 300), post_apply = "modal" }`. Also `modal` (the input of `scripts/platforms/modal.py`).
 
@@ -531,7 +531,7 @@ Post-apply (`./scripts/deploy.py deploy deployments/<name> --platform modal`): `
 The adapter, the app file and the post-apply step are shared, so a new Modal model needs only changes in its own folder. STT-A (`deployments/stt-a-qwen3-asr-diar`) is the example.
 
 1. The image must be an own image in the repo `models` that follows the container contract: it listens on `PORT`, reads the weights from `MODEL`, and answers 200 at `spec.health_route` only when the model is loaded. A stock image (for example `vllm/vllm-openai`) does not work yet.
-2. In `main.tf`, add `"modal"` to `local.platforms`, and add `platform_options.modal` with `workspace = var.modal_workspace`, `command` (the image ENTRYPOINT: Modal does not run it), `workdir`, `volume`, `gpus` and `hf_repos` (Volume folder to Hugging Face repo, so that `MODEL` points to the weights). For Slack messages, the image posts them itself; set `env = { SLACK_TITLE = "..." }`.
+2. In `main.tf`, add `"modal"` to `local.platforms`, and add `platform_options.modal` with `workspace = var.modal_workspace`, `command` (the image ENTRYPOINT: Modal does not run it), `workdir`, `volume`, `gpus` and `hf_repos` (Volume folder to Hugging Face repo, so that `MODEL` points to the weights). For Slack messages, an image with Slack code posts them itself; set `env = { SLACK_TITLE = "..." }`. A stock engine sets `slack_title = "..."` instead.
 3. Add `variable "modal_workspace"` (string) to `variables.tf`, and `output "modal" { value = module.model.modal }` to `outputs.tf`. `scripts/hcp-sync.py` gives `modal_workspace` to every folder that declares it.
 4. In the tests, set `modal_workspace = "ws"` in the `variables` block.
 5. Run `./scripts/hcp-sync.py`, apply the deployment, then run `./scripts/deploy.py deploy deployments/<name> --platform modal`. The first deploy fills the Volume from Hugging Face.
@@ -622,9 +622,12 @@ Runpod writes no logs to GCP, so the alerts above cannot see it. The own images 
 
 `./scripts/hcp-sync.py` makes the 2 Runpod secrets from `.env`: `slack_bot_token` from `SLACK_BOT_TOKEN`, and `slack_channel` from `SLACK_CHANNEL`. The Runpod provider has no secret resource, so the script uses the Runpod REST API (`/v2/account/secrets`). It creates a missing secret and sets the value of an existing one on each run. `--dry-run` only reads the secret names. Run it before the apply of STT-A or LLM-B. To rotate the token, change `.env` and run the script again. A new worker reads the new value at start.
 
-### Modal (own images: Slack from the container)
+### Modal (Slack from the container or from the app file)
 
-Modal writes no logs to GCP either. The engine posts its own Slack messages, as on Runpod. `platform_options.modal.env` sets `SLACK_TITLE`. `scripts/platforms/modal.py` gives `SLACK_BOT_TOKEN` and `SLACK_CHANNEL` from `.env` to Modal as a secret at each deploy. The app file sends SIGTERM to the engine at shutdown, so the "scaled to 0" message goes out.
+Modal writes no logs to GCP either. `scripts/platforms/modal.py` gives `SLACK_BOT_TOKEN` and `SLACK_CHANNEL` from `.env` to Modal as a secret at each deploy. There are 2 cases. Use only 1 of them, or each message comes 2 times:
+
+- An own engine with Slack code (STT-A, STT-B, LLM-B) posts its own messages, as on Runpod. `platform_options.modal.env` sets `SLACK_TITLE`. The app file sends SIGTERM to the engine at shutdown, so the "scaled to 0" message goes out.
+- An engine without Slack code (stock vLLM: LLM-A, TTS-B) sets `platform_options.modal.slack_title`. Then `scripts/platforms/modal_app.py` posts "<title> is ready" after the health route answers 200, and "<title> scaled to 0" after the engine stops.
 
 ### Runpod (job scale-watch)
 

@@ -5,8 +5,8 @@
 # imports this file with the same spec. The images keep it as base64 (MODAL_SPEC_B64): the Modal image build drops the
 # backslashes of a JSON text in an env value, so a spec with a quote inside a string (TTS-B --stage-overrides) broke.
 # The secrets come from the local env at deploy time, never from this file:
-# SERVICE_ACCOUNT_JSON (image pull), HF_TOKEN (Volume fill), SLACK_BOT_TOKEN and SLACK_CHANNEL (the engine posts
-# "ready" and "scaled to 0" itself). Details and measurements: docs/research/10-modal-stt-a.md.
+# SERVICE_ACCOUNT_JSON (image pull), HF_TOKEN (Volume fill), SLACK_BOT_TOKEN and SLACK_CHANNEL (an own engine posts
+# "ready" and "scaled to 0" itself; for an engine without Slack code, SPEC["slack_title"] makes this file post them). Details and measurements: docs/research/10-modal-stt-a.md.
 import base64
 import json
 import os
@@ -25,6 +25,23 @@ WEIGHTS = f"/models/{SPEC['weights_dir']}" if SPEC.get("weights_dir") else "/mod
 def secret(*keys):
     """A secret from the local env at deploy time. In a container the values are not read again."""
     return modal.Secret.from_dict({k: os.environ.get(k, "") for k in keys})
+
+
+def slack(text):
+    """Post 1 Slack message. A failure is only printed: it must never stop the model."""
+    token = os.environ.get("SLACK_BOT_TOKEN", "")
+    if not token:
+        return
+    body = json.dumps({"channel": os.environ.get("SLACK_CHANNEL", ""), "text": text}).encode()
+    req = urllib.request.Request("https://slack.com/api/chat.postMessage", data=body, headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            answer = json.load(r)
+        if not answer.get("ok"):
+            print(f"slack: {answer.get('error')}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"slack: {e}", flush=True)
 
 
 def big_thread_stack():
@@ -60,8 +77,9 @@ def fill():
     from huggingface_hub import snapshot_download
     for folder, repo in SPEC["hf_repos"].items():
         t = time.time()
-        snapshot_download(repo, local_dir=os.path.join(WEIGHTS, folder))
-        print(f"{repo} -> {os.path.join(WEIGHTS, folder)}: {time.time() - t:.0f} s", flush=True)
+        revision = SPEC.get("hf_revisions", {}).get(folder)  # the pinned commit of spec.weights, else the main branch
+        snapshot_download(repo, revision=revision, local_dir=os.path.join(WEIGHTS, folder))
+        print(f"{repo}@{revision or 'main'} -> {os.path.join(WEIGHTS, folder)}: {time.time() - t:.0f} s", flush=True)
     volume.commit()
 
 
@@ -88,15 +106,19 @@ class Engine:
                 pass
             time.sleep(1)
         print(f"modal: engine ready after {time.time() - t:.1f} s", flush=True)
+        if SPEC.get("slack_title"):
+            slack(f"🟢 {SPEC['slack_title']} is ready")
 
     @modal.exit()
     def stop(self):
-        # SIGTERM to the engine: uvicorn runs its shutdown, so the "scaled to 0" Slack message goes out.
+        # SIGTERM to the engine: uvicorn runs its shutdown, so the "scaled to 0" Slack message of an own engine goes out.
         self.proc.terminate()
         try:
             self.proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+        if SPEC.get("slack_title"):
+            slack(f"⚪ {SPEC['slack_title']} scaled to 0")
 
     @modal.web_server(SPEC["port"], startup_timeout=SPEC["timeout"], requires_proxy_auth=True, label=SPEC["app"])
     def serve(self):

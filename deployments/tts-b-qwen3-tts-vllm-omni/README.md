@@ -7,7 +7,7 @@ Text to speech with voice cloning and streamed audio. The server is the stock `v
 - Wake-up: `GET /health` on the gateway. When a container runs, it answers at once. When none runs, Modal starts one and the call waits (2.5 to 3.5 minutes). The UI calls it only when the user clicks `Wake up` on the TTS-B tab, and shows the status there.
 - Parallel requests: 1 container takes 10 requests at the same time (`max_inputs = 10`). 10 streams stayed faster than real time on 1 A10.
 - GPU: L4 first, then A10 or A10G. About $1.10/h on an A10 with 4 cores and 32 GiB (about $1.55/h in total). It scales to 0 after 300 s without a request.
-- Limits: `max_new_tokens` is at most 4096, so 1 request makes at most about 328 s of audio. A cold call passes the 150 s Modal limit, so the first call after a cold start comes back as 1 buffered answer, not as a stream. Call the wake-up route first to get a live stream. No Slack message on Modal (the stock server does not post one).
+- Limits: `max_new_tokens` is at most 4096, so 1 request makes at most about 328 s of audio. A cold call passes the 150 s Modal limit, so the first call after a cold start comes back as 1 buffered answer, not as a stream. Call the wake-up route first to get a live stream. Slack on Modal: the stock server has no Slack code, so `scripts/platforms/modal_app.py` posts "TTS-B Qwen3-TTS on Modal is ready" and "... scaled to 0" (`slack_title`, since 2026-12-02).
 
 ## Deploy
 

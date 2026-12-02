@@ -6,7 +6,7 @@ data "google_monitoring_notification_channel" "slack" {
 
 # Slack messages for scale up (ready) and scale down. See infra/README.md, section "Scale notifications (Slack)".
 # The filter watches a Vertex AI endpoint, so the alerts exist only when vertex is in local.platforms.
-# Modal: no Slack message yet. The stock vLLM-Omni server does not post to Slack (the STT-A engine does it itself).
+# Modal: scripts/platforms/modal_app.py posts the Slack messages (platform_options.modal.slack_title in main.tf).
 module "scale_alerts" {
   source = "../../infra/modules/scale-alerts"
   count  = contains(local.platforms, "vertex") ? 1 : 0

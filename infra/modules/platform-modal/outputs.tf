@@ -36,6 +36,10 @@ output "modal" {
     volume         = try(var.options.volume, "${local.name}-weights")
     weights_dir    = local.gcs_dir
     hf_repos       = try(var.options.hf_repos, {})
-    env            = local.env
+    # The Hugging Face commit for each hf_repos folder that holds spec.weights.hf_repo, so all platforms load the same weights.
+    hf_revisions = { for k, r in try(var.options.hf_repos, {}) : k => var.spec.weights.revision if r == try(var.spec.weights.hf_repo, null) && try(var.spec.weights.revision, null) != null }
+    # Set only for an engine without its own Slack code (stock vLLM): modal_app.py then posts "ready" and "scaled to 0".
+    slack_title = try(var.options.slack_title, null)
+    env         = local.env
   }
 }

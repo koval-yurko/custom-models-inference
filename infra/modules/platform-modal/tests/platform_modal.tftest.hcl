@@ -130,3 +130,41 @@ run "image_option_for_a_stock_spec" {
     error_message = "options.image is the own image on Modal when the spec has a stock image"
   }
 }
+
+run "slack_and_revision_defaults" {
+  command = plan
+
+  assert {
+    condition     = output.modal.slack_title == null && output.modal.hf_revisions == {}
+    error_message = "an own engine posts to Slack itself; without spec.weights.revision the fill takes the main branch"
+  }
+}
+
+run "stock_engine_slack_and_pinned_revision" {
+  command = plan
+
+  variables {
+    spec = {
+      image        = { own = "x:1" }
+      args         = []
+      health_route = "/health"
+      routes       = ["/v1/chat/completions"]
+      weights      = { hf_repo = "org/model", revision = "abc123", gcs_dir = "m" }
+    }
+    options = {
+      workspace   = "ws"
+      command     = ["vllm", "serve"]
+      hf_repos    = { model = "org/model", other = "org/other" }
+      slack_title = "LLM-A on Modal"
+    }
+  }
+
+  assert {
+    condition     = output.modal.slack_title == "LLM-A on Modal"
+    error_message = "options.slack_title makes modal_app.py post ready and scaled to 0"
+  }
+  assert {
+    condition     = output.modal.hf_revisions == { model = "abc123" }
+    error_message = "only the folder of spec.weights.hf_repo gets the pinned commit"
+  }
+}

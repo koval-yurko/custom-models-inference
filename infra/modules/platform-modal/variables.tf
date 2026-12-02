@@ -19,6 +19,6 @@ variable "spec" {
 }
 
 variable "options" {
-  description = "Modal options: workspace (required), command (required), image (an own image, overrides spec.image.own), workdir, name, gpus, cpu, memory_mb, timeout, deadline, max_inputs, volume, hf_repos, env. See infra/README.md, \"Module: platform-modal\"."
+  description = "Modal options: workspace (required), command (required), image (an own image, overrides spec.image.own), workdir, name, gpus, cpu, memory_mb, timeout, deadline, max_inputs, volume, hf_repos, slack_title, env. See infra/README.md, \"Module: platform-modal\"."
   type        = any
 }

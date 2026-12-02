@@ -85,6 +85,8 @@ module "model" {
       deadline = var.deadline # 600 for the first apply: a gateway without streaming allows no more
       # 10 parallel streams on 1 A10 stayed faster than real time (real-time factor 0.84 to 0.86, 2026-11-29).
       max_inputs = 10
+      # The stock vLLM-Omni server has no Slack code, so scripts/platforms/modal_app.py posts "ready" and "scaled to 0".
+      slack_title = "TTS-B Qwen3-TTS on Modal"
     }
   }
 }
