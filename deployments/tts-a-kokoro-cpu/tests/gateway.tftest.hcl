@@ -39,3 +39,12 @@ run "gateway_sa_email_matches" {
     error_message = "local.gateway_sa must match the gateway service account"
   }
 }
+
+run "api_docs" {
+  command = apply
+
+  assert {
+    condition     = keys(output.api_docs.paths) == ["/v1/audio/speech", "/v1/audio/voices"] && output.api_docs.servers[0].url == output.ui.base_url && length(output.api_docs.servers) == 1
+    error_message = "the Swagger UI document has both gateway paths and 1 server (the gateway URL), without a platform"
+  }
+}

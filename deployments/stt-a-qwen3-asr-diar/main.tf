@@ -63,6 +63,12 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal and Runpod get the GET; for Vertex AI the proxy sends POST {}).
   wake = true
+  # Swagger UI documentation (infra/api/): the GPU route and the STT API paths (files_paths.yaml).
+  api_docs = {
+    title       = "STT-A Qwen3-ASR + speakers"
+    description = "Qwen3-ASR-1.7B, Qwen3-ForcedAligner and Pyannote community-1 speaker diarization."
+    contracts   = ["gemini-interactions", "stt-files"]
+  }
 
   spec = {
     # Own image, built by services/speech_engine/cloudbuild.yaml into the infra/core models repo.

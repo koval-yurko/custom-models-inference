@@ -80,3 +80,17 @@ module "gateway" {
     (var.spec.health_route) = { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 300 }
   } : {})
 }
+
+# The REST API documentation of the gateway (only an output, no resource). It fails the plan when a gateway route has
+# no operation in the contracts (docs/research/15-rest-api-docs-swagger.md).
+module "api_docs" {
+  source = "../api-docs"
+  count  = var.api_docs == null ? 0 : 1
+
+  title           = var.api_docs.title
+  description     = var.api_docs.description
+  base_url        = module.gateway.gateway_url
+  platforms       = local.serving
+  gateway_openapi = module.gateway.openapi
+  contracts       = [for c in concat(["common"], var.api_docs.contracts) : "${path.module}/../../api/${c}.yaml"]
+}

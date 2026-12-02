@@ -52,6 +52,12 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal and Runpod get the GET; for Vertex AI the proxy sends POST {}).
   wake = true
+  # Swagger UI documentation (infra/api/). The model name and the context match SERVED_MODEL_NAME and MAX_MODEL_LEN.
+  api_docs = {
+    title       = "LLM-B Qwen3.5 9B (FastAPI)"
+    description = "Qwen3.5 9B (text only) on vLLM in an own FastAPI app. Model name: `qwen3.5-9b`. Context: 16384 tokens."
+    contracts   = ["llm-generate"]
+  }
 
   spec = {
     # Own image, built by image/cloudbuild.yaml into the infra/core models repo.

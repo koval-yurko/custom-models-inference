@@ -79,3 +79,15 @@ resource "google_api_gateway_gateway" "this" {
   gateway_id = local.gateway_id
   api_config = google_api_gateway_api_config.this.id
 }
+
+# The REST API documentation (only an output, no resource). It fails the plan when a gateway path has no operation in
+# the contracts (infra/api/). No platforms: 1 Cloud Run service, no path prefix.
+module "api_docs" {
+  source = "../../infra/modules/api-docs"
+
+  title           = "TTS-A Kokoro"
+  description     = "Kokoro 82M on CPU (Kokoro-FastAPI) on Cloud Run. Model name: `kokoro`. Pick a voice from `GET /v1/audio/voices`. A cold start takes a few seconds; `GET /v1/audio/voices` is the wake-up route."
+  base_url        = "https://${google_api_gateway_gateway.this.default_hostname}"
+  gateway_openapi = local.openapi
+  contracts       = ["../../infra/api/common.yaml", "../../infra/api/openai-speech.yaml"]
+}

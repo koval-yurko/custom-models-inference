@@ -51,6 +51,7 @@ custom-models-inference-key.json
 ui/node_modules/
 ui/dist/
 ui/public/models.json
+ui/public/api/
 # Brainstorm mockups (superpowers visual companion)
 .superpowers/
 

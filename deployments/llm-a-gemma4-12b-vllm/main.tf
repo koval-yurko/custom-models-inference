@@ -52,6 +52,12 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal and Runpod get the GET; for Vertex AI the proxy sends POST {}).
   wake = true
+  # Swagger UI documentation (infra/api/). The model name and the context match --served-model-name and --max-model-len.
+  api_docs = {
+    title       = "LLM-A Gemma 4 12B"
+    description = "Gemma 4 12B (QAT, 4 bit) on vLLM. Model name: `gemma-4-12b`. Context: 32768 tokens."
+    contracts   = ["openai-chat"]
+  }
 
   spec = {
     # Stock image, flags only. On Vertex AI it comes through the infra/core Docker Hub proxy.

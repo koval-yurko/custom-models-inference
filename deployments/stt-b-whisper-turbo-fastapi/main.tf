@@ -78,6 +78,12 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal gets the GET; for Vertex AI the proxy sends POST {}).
   wake = true
+  # Swagger UI documentation (infra/api/): the GPU routes and the STT API paths (the STT-A files_paths.yaml).
+  api_docs = {
+    title       = "STT-B Whisper turbo + speakers"
+    description = "Whisper large-v3-turbo (faster-whisper, word timestamps) and Pyannote community-1 speaker diarization. The same contract as STT-A."
+    contracts   = ["gemini-interactions", "stt-files"]
+  }
 
   spec = {
     # Own image, built by services/whisper_engine/cloudbuild.yaml into the infra/core models repo.

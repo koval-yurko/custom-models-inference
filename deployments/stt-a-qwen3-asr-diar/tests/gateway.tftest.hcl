@@ -48,6 +48,11 @@ run "gateway_requires_api_key" {
     error_message = "the gateway exposes the interactions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml, plus the wake-up route GET /health"
   }
   assert {
+    # The api_docs precondition already fails on an undocumented route; this checks the document itself.
+    condition     = length(output.api_docs.paths) == 17 && keys(output.api_docs.paths["/v1beta/files/{id}/reference"]) == ["delete", "get", "parameters", "put"]
+    error_message = "the Swagger UI document has every gateway path once, with its methods and path parameters"
+  }
+  assert {
     condition = alltrue(flatten([for path, ops in module.model.openapi.paths : [
       for op in values(ops) : op["x-google-backend"].address == module.stt_api.url && op["x-google-backend"].path_translation == "APPEND_PATH_TO_ADDRESS"
     ] if !endswith(path, "/v1beta/interactions") && !endswith(path, "/health")]))

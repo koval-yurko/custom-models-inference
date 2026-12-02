@@ -99,3 +99,12 @@ run "own_ui_page" {
     error_message = "the STT-B gateway may call the STT-A files service"
   }
 }
+
+run "api_docs" {
+  command = apply
+
+  assert {
+    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal", "vertex"]
+    error_message = "the Swagger UI document has the GPU routes, the wake route and every STT API path, and 1 server per serving platform plus the default"
+  }
+}

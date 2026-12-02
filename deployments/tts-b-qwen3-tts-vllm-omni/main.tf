@@ -53,6 +53,12 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (answers at once when warm, waits for the start when cold).
   wake = true
+  # Swagger UI documentation (infra/api/).
+  api_docs = {
+    title       = "TTS-B Qwen3-TTS (voice clone)"
+    description = "Qwen3-TTS 1.7B Base on vLLM-Omni. Model name: `Qwen/Qwen3-TTS-12Hz-1.7B-Base`. No fixed voices: each request clones the voice of `ref_audio` with its transcript `ref_text`. A stream can run up to 3600 s."
+    contracts   = ["openai-speech"]
+  }
 
   spec = {
     image        = { own = "tts-b-qwen3-tts-vllm-omni:${var.image_tag}" }

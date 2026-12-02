@@ -65,5 +65,29 @@ class StatusRow(unittest.TestCase):
         self.assertEqual((row["version"], row["platforms"]), ("", [{"id": "vertex", "state": "serving"}]))
 
 
+class ApiDocs(unittest.TestCase):
+    DOC = {"info": {"title": "LLM-A"}, "servers": [
+        {"url": "https://gw", "x-platform": "modal"}, {"url": "https://gw/modal", "x-platform": "modal"},
+        {"url": "https://gw/runpod", "x-platform": "runpod"}]}
+
+    def test_drops_servers_of_platforms_not_deployed(self):
+        out = ui.keep_deployed_servers(self.DOC, {"modal": False, "runpod": True})
+        self.assertEqual([s["url"] for s in out["servers"]], ["https://gw/runpod"])
+
+    def test_no_server_left(self):
+        self.assertIsNone(ui.keep_deployed_servers(self.DOC, {"modal": False, "runpod": False}))
+
+    def test_write_docs_replaces_old_files_and_lists_them(self):
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as t:
+            folder = pathlib.Path(t) / "api"
+            folder.mkdir()
+            (folder / "old.json").write_text("{}")
+            ui.write_docs({"llm-a": self.DOC}, folder)
+            self.assertEqual(sorted(f.name for f in folder.iterdir()), ["index.json", "llm-a.json"])
+            self.assertEqual(json.loads((folder / "index.json").read_text()),
+                             {"urls": [{"name": "LLM-A", "url": "api/llm-a.json"}]})
+
+
 if __name__ == "__main__":
     unittest.main()

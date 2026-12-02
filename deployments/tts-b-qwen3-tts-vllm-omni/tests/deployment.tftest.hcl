@@ -84,3 +84,12 @@ run "ui_tab" {
     error_message = "1 platform tab entry: Modal"
   }
 }
+
+run "api_docs" {
+  command = apply
+
+  assert {
+    condition     = keys(output.api_docs.paths) == ["/health", "/v1/audio/speech"] && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
+    error_message = "the Swagger UI document has the speech route and the wake route, without the voice list (TTS-B has no fixed voices)"
+  }
+}

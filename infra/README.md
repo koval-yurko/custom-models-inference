@@ -596,6 +596,44 @@ Vertex AI does not answer `OPTIONS` on `:rawPredict`, and it sends no CORS heade
 
 Local work: `cd ui && npm install && npm run mock` (fake TTS and LLM on port 5181 or `MOCK_PORT`, key `test`), then in a second terminal `cp public/models.mock.json public/models.json && npm run dev`.
 
+## REST API documentation (Swagger UI)
+
+The page `api.html` in the UI bucket shows 1 OpenAPI 3.0.3 document per model in Swagger UI. "Try it out" calls the real gateway. The page fills **Authorize** with the API key of the test UI header. Research and decisions: `docs/research/15-rest-api-docs-swagger.md`.
+
+Each fact has 1 source:
+
+| Fact | Source |
+|---|---|
+| Paths, methods, platforms, wake-up route | The gateway OpenAPI 2.0 document (module `gateway`, output `openapi`) |
+| Bodies, answers, text | Contract files in `infra/api/` (OpenAPI 3 fragments in YAML). `common.yaml` is always first |
+| Gateway URL, deployed platforms | `scripts/ui-deploy.py` |
+
+`infra/api/` is not in `docs/`, because `.terraformignore` keeps `docs/` out of the HCP upload.
+
+### Module: api-docs
+
+- Inputs: `title`, `description` (default `""`), `base_url`, `platforms` (the first is the default; default `[]`), `gateway_openapi`, `contracts` (file paths). Output: `openapi`. No resources.
+- Paths have no platform prefix. Each platform is 1 entry in `servers` (`x-platform` = the platform id), plus the gateway root for the default platform. Without platforms (a gateway in front of 1 Cloud Run service, TTS-A), `servers` has only the gateway URL.
+- Each `{name}` in a path becomes a path parameter. Contract operations that the gateway does not pass stay out.
+- Drift check: an output precondition fails the plan and `terraform test` when a gateway route has no operation in the contracts. `./scripts/check.py` runs it in every deployment.
+- The `model` module calls it when `api_docs = { title, description, contracts }` is set (contract names without `.yaml`). Its output `api_docs` is `null` without it.
+
+### Add or change documentation
+
+1. A new route or a new body field: edit the contract in `infra/api/` in the same change as the code. 1 path belongs to 1 contract file.
+2. A new model: set `api_docs` on the `model` module, and add `output "api_docs" { value = module.model.api_docs }` to `outputs.tf`. A deployment without the `model` module calls `infra/modules/api-docs` itself with its gateway document (see `deployments/tts-a-kokoro-cpu/gateway.tf`).
+3. Run `./scripts/check.py`. A missing operation fails with "Gateway routes without an operation in the contract files".
+4. Apply the deployment (only an output changes), then run `./scripts/ui-deploy.py`. It writes `api/<id>.json` and `api/index.json` and uploads them. `--config-only` uploads them too.
+
+Contracts and the models that use them:
+
+| Contract | Models |
+|---|---|
+| `openai-chat.yaml` | LLM-A |
+| `llm-generate.yaml` | LLM-B (`/generate`, `/extract`) |
+| `gemini-interactions.yaml`, `stt-files.yaml` | STT-A, STT-B |
+| `openai-speech.yaml` | TTS-A, TTS-B (1 body schema; the field text names the model that reads a field) |
+
 ## Scale notifications (Slack)
 
 Each model sends a Slack message when it is ready after a cold start (0 to 1), and when it scales down (1 to 0). Cloud Monitoring log-based alerts watch the log line of each event. Terraform creates them once. After that, no Terraform run is needed.

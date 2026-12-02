@@ -50,6 +50,7 @@ export default function App() {
               {m.title}
             </a>
           ))}
+          <a href="api.html">REST API</a>
         </nav>
         <label className="key">
           API key

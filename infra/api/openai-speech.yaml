@@ -1,0 +1,93 @@
+# OpenAI POST /v1/audio/speech, as Kokoro-FastAPI (TTS-A) and vLLM-Omni (TTS-B) serve it, plus the Kokoro voice list.
+# 1 body schema for both: the field text says which model reads a field. The text of each deployment names the model
+# and how it picks a voice. Check it against the UI (ui/src/panels/Tts.tsx speechBody) and the deployment READMEs.
+tags:
+  - name: Speech
+    description: OpenAI-compatible text to speech.
+paths:
+  /v1/audio/speech:
+    post:
+      tags: [Speech]
+      summary: Text to speech
+      operationId: speech
+      description: |
+        Makes audio from text. Without `stream` the answer is 1 audio file in `response_format`.
+        With `"stream": true` and `"response_format": "pcm"` the answer is a stream of raw 16-bit mono PCM at 24 kHz.
+        TTS-B also needs `"stream_format": "audio"` for raw PCM (without it the stream is Server-Sent Events).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpeechRequest" }
+            examples:
+              voice:
+                summary: A fixed voice (TTS-A Kokoro)
+                value: { model: kokoro, input: Hello from the gateway., voice: af_heart, response_format: mp3 }
+              clone:
+                summary: A cloned voice (TTS-B Qwen3-TTS)
+                value:
+                  model: Qwen/Qwen3-TTS-12Hz-1.7B-Base
+                  input: This is the second text-to-speech model of our project.
+                  ref_audio: "data:audio/wav;base64,<base64 of a 5 to 10 s WAV clip>"
+                  ref_text: Hello, my name is Sam. I am testing a new voice model today.
+                  language: English
+                  response_format: wav
+      responses:
+        "200":
+          description: The audio. Its content type follows `response_format`.
+          content:
+            audio/mpeg: { schema: { type: string, format: binary } }
+            audio/wav: { schema: { type: string, format: binary } }
+            audio/flac: { schema: { type: string, format: binary } }
+            audio/opus: { schema: { type: string, format: binary } }
+            audio/pcm:
+              schema: { type: string, format: binary, description: Raw 16-bit mono PCM at 24 kHz, without a header. }
+        "400":
+          description: The body is not valid, for example an unknown voice or a missing `ref_audio`.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: A field has a wrong type or value (FastAPI validation).
+        "429": { $ref: "#/components/responses/Starting" }
+  /v1/audio/voices:
+    get:
+      tags: [Speech]
+      summary: List the voices
+      operationId: voices
+      description: The fixed voices of the model. It is also the wake-up route of TTS-A, because it is cheap.
+      responses:
+        "200":
+          description: The voice names.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  voices:
+                    type: array
+                    items: { type: string, example: af_heart }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+components:
+  schemas:
+    SpeechRequest:
+      type: object
+      required: [input]
+      properties:
+        model: { type: string, description: The served model name (see the text at the top). }
+        input: { type: string, description: The text to speak. }
+        voice: { type: string, example: af_heart, description: "TTS-A: a name from GET /v1/audio/voices. TTS-B has no fixed voices." }
+        ref_audio:
+          type: string
+          description: "TTS-B: the voice to clone, a data URL (data:audio/wav;base64,...) of a 5 to 10 s clip with clear speech."
+        ref_text: { type: string, description: "TTS-B: the exact words of `ref_audio`." }
+        language: { type: string, example: English, description: "TTS-B: the language of `input`." }
+        speed: { type: number, default: 1, minimum: 0.25, maximum: 4 }
+        response_format:
+          type: string
+          enum: [mp3, wav, opus, flac, pcm]
+          default: mp3
+          description: "pcm: raw 16-bit mono at 24 kHz. Use pcm with stream."
+        stream: { type: boolean, default: false }
+        stream_format:
+          type: string
+          enum: [audio, sse]
+          description: "TTS-B: audio gives raw bytes; without it the stream is Server-Sent Events."

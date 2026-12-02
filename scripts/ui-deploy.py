@@ -11,11 +11,14 @@ A deployment on infra/modules/model (its `ui` output has `platforms`) keeps only
 (scripts/deploy.py status: the post-apply step says so, or the platform has no post-apply step). No platform left: no tab.
 models.json also has `status`: 1 row per deployment with a `ui` output, for the Home page (model, version, the state of
 each platform: serving, parked, not deployed, off). A platform with serve: false in deploy.yaml is "off".
-scripts/deploy.py (and scripts/vertex.py) deploy and undeploy run `--config-only` at the end, so the tabs follow each change.
+A deployment with `output "api_docs"` (OpenAPI 3.0.3, infra/modules/api-docs) also gets api/<id>.json, listed in
+api/index.json, for the Swagger UI page ui/api.html. Only the servers of its deployed platforms stay in the document.
+scripts/deploy.py (and scripts/vertex.py) deploy and undeploy run `--config-only` at the end, so the tabs and the API
+documents follow each change.
 Run again after every apply or scripts/gateway-streaming.py:
 both can change the gateway URL. Schema of the output: .claude/skills/model-ui/SKILL.md.
 """
-import datetime, json, os, pathlib, subprocess, sys
+import datetime, json, os, pathlib, shutil, subprocess, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import deploy  # noqa: E402
@@ -104,12 +107,18 @@ def status_row(entry, status, deployed, tab):
             "tab": tab, "platforms": [{"id": p["id"], "state": state(p)} for p in plats]}
 
 
+def keep_deployed_servers(doc, deployed):
+    """The API document with only the servers of deployed platforms (missing = deployed). None: no server left."""
+    servers = [s for s in doc.get("servers", []) if deployed.get(s.get("x-platform"), True)]
+    return {**doc, "servers": servers} if servers else None
+
+
 def tf_output(d, name):
     return subprocess.run(["terraform", "output", "-no-color", "-json", name], cwd=d, text=True, capture_output=True)
 
 
 def collect():
-    models, rows = [], []
+    models, rows, docs = [], [], {}
     for d in sorted((ROOT / "deployments").iterdir()):
         out = d / "outputs.tf"
         out_tf = out.read_text() if out.exists() else ""
@@ -138,9 +147,27 @@ def collect():
         if entry is None:
             continue
         models.append(entry)
+        if 'output "api_docs"' in out_tf:
+            r = tf_output(d, "api_docs")
+            doc = json.loads(r.stdout) if not r.returncode else None
+            doc = doc and keep_deployed_servers(doc, deployed)
+            if doc:
+                docs[entry["id"]] = doc
+            else:
+                print(f"skip api docs {d.name}: no api_docs output in the state, or no deployed platform")
         ids = f" ({', '.join(p['id'] for p in entry['platforms'])})" if "platforms" in entry else ""
         print(f"add  {d.name}: {entry['base_url']}{ids}")
-    return models, rows
+    return models, rows, docs
+
+
+def write_docs(docs, folder):
+    """api/<id>.json per model and api/index.json (the list of the Swagger UI page). Old files go first."""
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    for mid, doc in docs.items():
+        (folder / f"{mid}.json").write_text(json.dumps(doc, indent=2) + "\n")
+    index = [{"name": doc["info"]["title"], "url": f"api/{mid}.json"} for mid, doc in sorted(docs.items())]
+    (folder / "index.json").write_text(json.dumps({"urls": index}, indent=2) + "\n")
 
 
 def main():
@@ -151,23 +178,29 @@ def main():
         sys.exit(__doc__)
 
     config = UI / "public" / "models.json"
-    models, rows = collect()
+    models, rows, docs = collect()
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     config.write_text(json.dumps({"generated_at": now, "models": models, "status": rows}, indent=2) + "\n")
     print(f"wrote {config.relative_to(ROOT)}")
+    write_docs(docs, UI / "public" / "api")
+    print(f"wrote ui/public/api/ ({len(docs)} API documents)")
     if mode == "--local":
         return
 
     bucket = f"gs://{os.environ['GCP_PROJECT_ID']}-ui"
     if mode == "--config-only":
         run("gcloud", "storage", "cp", str(config), f"{bucket}/models.json", "--cache-control=no-cache")
+        run("gcloud", "storage", "rsync", str(UI / "public" / "api"), f"{bucket}/api", "--recursive",
+            "--delete-unmatched-destination-objects", "--cache-control=no-cache")
     else:
         run("npm", "ci", cwd=UI)
         run("npm", "run", "build", cwd=UI)  # copies public/models.json into dist/
         run("gcloud", "storage", "rsync", str(UI / "dist"), bucket, "--recursive", "--delete-unmatched-destination-objects")
-        # Asset names have a content hash, so they can stay in the cache. These 2 files must not.
-        run("gcloud", "storage", "objects", "update", f"{bucket}/index.html", f"{bucket}/models.json", "--cache-control=no-cache")
+        # Asset names have a content hash, so they can stay in the cache. These files must not.
+        run("gcloud", "storage", "objects", "update", f"{bucket}/index.html", f"{bucket}/api.html", f"{bucket}/models.json",
+            f"{bucket}/api/**", "--cache-control=no-cache")
     print(f"UI: https://storage.googleapis.com/{bucket[5:]}/index.html")
+    print(f"API docs: https://storage.googleapis.com/{bucket[5:]}/api.html")
 
 
 if __name__ == "__main__":

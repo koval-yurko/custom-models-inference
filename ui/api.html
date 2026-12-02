@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Model REST API</title>
+    <!-- Swagger UI has a light theme only. -->
+    <meta name="color-scheme" content="light" />
+  </head>
+  <body style="margin: 0; background: #fff">
+    <header style="display: flex; gap: 1em; align-items: center; padding: 0.5em 1em; font-family: sans-serif">
+      <a href="index.html">Model tests</a>
+      <label>API of <select id="pick"></select></label>
+      <span id="note"></span>
+    </header>
+    <div id="swagger"></div>
+    <script type="module" src="/src/docs.ts"></script>
+  </body>
+</html>

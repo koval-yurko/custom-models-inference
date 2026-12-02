@@ -1,0 +1,472 @@
+# The STT API service (deployments/stt-a-qwen3-asr-diar/services/stt_api: routes.py, files.py, speakers.py,
+# evaluation/). Its paths are in deployments/stt-a-qwen3-asr-diar/files_paths.yaml; both STT gateways have them.
+# Change this file with the route code. A path in files_paths.yaml without an operation here fails terraform test.
+tags:
+  - name: Files
+    description: |
+      Upload audio, transcribe it on the GPU and keep every result as a version. Flow:
+      1. `POST /v1beta/uploads` gives a signed URL. 2. `PUT` the audio to it (no API key).
+      3. `POST /v1beta/files/{id}/transcribe`. 4. `GET /v1beta/files/{id}` lists the versions.
+      The platform prefix of the server picks the GPU platform of transcribe.
+  - name: Evaluation
+    description: A reference transcript per file, and WER, cpWER and DER of each version against it.
+  - name: Speakers
+    description: The speaker library. Transcribe with diarization names the known speakers.
+paths:
+  /v1beta/uploads:
+    post:
+      tags: [Files]
+      summary: Start an upload
+      operationId: createUpload
+      description: Makes a file and gives a signed PUT URL (15 minutes). Send the audio with the given method and headers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, mime_type, size_bytes]
+              properties:
+                name: { type: string, maxLength: 200, example: meeting.wav }
+                mime_type:
+                  type: string
+                  enum: [audio/aac, audio/aiff, audio/alaw, audio/flac, audio/l16, audio/m4a, audio/mp3, audio/mpeg,
+                         audio/mulaw, audio/ogg, audio/opus, audio/wav, audio/webm]
+                size_bytes: { type: integer, minimum: 1, maximum: 500000000 }
+      responses:
+        "200":
+          description: The new file id and the signed upload URL.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedUpload" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1beta/files:
+    get:
+      tags: [Files]
+      summary: List the files
+      operationId: listFiles
+      responses:
+        "200":
+          description: All files that have audio, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items: { $ref: "#/components/schemas/FileRow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1beta/files/{id}:
+    get:
+      tags: [Files]
+      summary: Get 1 file and its versions
+      operationId: getFile
+      responses:
+        "200":
+          description: The file and a summary of each version, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  file: { type: object }
+                  versions:
+                    type: array
+                    items: { type: object }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Files]
+      summary: Delete a file
+      operationId: deleteFile
+      description: Deletes the audio, all versions, the names and the reference.
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/files/{id}/transcribe:
+    post:
+      tags: [Files]
+      summary: Transcribe a file and save a new version
+      operationId: transcribeFile
+      description: |
+        Calls the GPU service (up to 300 s, a cold start included) and saves the answer as a new version.
+        A `429` means the GPU platform starts: retry after 30 s.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model: { type: string, enum: [stt-a, stt-b], default: stt-a, description: The STT model. }
+                language_codes:
+                  type: array
+                  items: { type: string, example: en }
+                diarization: { type: boolean, default: false }
+                num_speakers: { type: integer, minimum: 1, maximum: 8 }
+                speakers:
+                  description: With diarization. true (the whole library), false, or a list of speaker ids.
+                  oneOf:
+                    - type: boolean
+                    - type: array
+                      items: { type: string, format: uuid }
+                vad: { type: boolean }
+                label: { type: string, maxLength: 200 }
+            example: { language_codes: [en], diarization: true, label: first try }
+      responses:
+        "201":
+          description: The new version, with the full GPU answer in `response`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Version" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/Starting" }
+  /v1beta/files/{id}/audio:
+    get:
+      tags: [Files]
+      summary: Get a signed URL of the audio
+      operationId: getFileAudio
+      responses:
+        "200": { $ref: "#/components/responses/SignedGet" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/files/{id}/reference:
+    get:
+      tags: [Evaluation]
+      summary: Get the reference transcript
+      operationId: getReference
+      responses:
+        "200":
+          description: The reference.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reference" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Evaluation]
+      summary: Set the reference transcript
+      operationId: putReference
+      description: Replaces the reference. Give start and end on every turn to get a DER.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reference" }
+      responses:
+        "200":
+          description: The stored reference.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reference" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Evaluation]
+      summary: Delete the reference transcript
+      operationId: deleteReference
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/files/{id}/versions/{version_id}:
+    get:
+      tags: [Files]
+      summary: Get 1 version
+      operationId: getVersion
+      responses:
+        "200":
+          description: The full version, with the speaker names.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Version" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Files]
+      summary: Delete 1 version
+      operationId: deleteVersion
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/files/{id}/versions/{version_id}/names:
+    put:
+      tags: [Files]
+      summary: Set the speaker names of 1 version
+      operationId: putNames
+      description: At most 8 labels. Each name has 1 to 40 chars. `{}` removes all names.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              maxProperties: 8
+              additionalProperties: { type: string, minLength: 1, maxLength: 40 }
+            example: { spk_1: Alice, spk_2: Bob }
+      responses:
+        "200":
+          description: The stored names.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  names: { type: object, additionalProperties: { type: string } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/files/{id}/versions/{version_id}/score:
+    get:
+      tags: [Evaluation]
+      summary: Score 1 version against the reference
+      operationId: getScore
+      responses:
+        "200":
+          description: WER, cpWER and DER (null without timed reference turns).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Score" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/scores:
+    get:
+      tags: [Evaluation]
+      summary: Scores of all versions
+      operationId: listScores
+      description: Every version of every file with a reference, and the mean per setup. Can take some seconds.
+      responses:
+        "200":
+          description: The rows and the summary per setup.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { $ref: "#/components/schemas/Score" }
+                  setups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        setup: { type: string }
+                        versions: { type: integer }
+                        files: { type: integer }
+                        wer: { type: number, nullable: true }
+                        cpwer: { type: number, nullable: true }
+                        der: { type: number, nullable: true }
+  /v1beta/speakers:
+    get:
+      tags: [Speakers]
+      summary: List the speaker library
+      operationId: listSpeakers
+      responses:
+        "200":
+          description: All speakers and their samples, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  speakers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Speaker" }
+    post:
+      tags: [Speakers]
+      summary: Add a speaker
+      operationId: createSpeaker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpeakerName" }
+      responses:
+        "201":
+          description: The new speaker, without samples.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Speaker" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1beta/speakers/{id}:
+    put:
+      tags: [Speakers]
+      summary: Rename a speaker
+      operationId: renameSpeaker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpeakerName" }
+      responses:
+        "200":
+          description: The speaker.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Speakers]
+      summary: Delete a speaker and all its samples
+      operationId: deleteSpeaker
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/speakers/{id}/samples:
+    post:
+      tags: [Speakers]
+      summary: Add a voice sample
+      operationId: createSample
+      description: |
+        Saves the sample record and gives a signed PUT URL. The client cuts the clip (16 kHz mono WAV, 1 to 30 s)
+        and uploads it. At most 10 samples per speaker.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_id, start, end, size_bytes]
+              properties:
+                file_id: { type: string, format: uuid }
+                version_id: { type: string, maxLength: 40 }
+                start: { type: number, minimum: 0, description: Seconds. }
+                end: { type: number, description: Seconds. 1 to 30 s after start. }
+                size_bytes: { type: integer, minimum: 45, maximum: 961044 }
+      responses:
+        "201":
+          description: The sample and the signed upload URL.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SignedUpload"
+                  - type: object
+                    properties:
+                      sample: { $ref: "#/components/schemas/Sample" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/speakers/{id}/samples/{sample_id}:
+    delete:
+      tags: [Speakers]
+      summary: Delete a voice sample
+      operationId: deleteSample
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1beta/speakers/{id}/samples/{sample_id}/audio:
+    get:
+      tags: [Speakers]
+      summary: Get a signed URL of a sample clip
+      operationId: getSampleAudio
+      responses:
+        "200": { $ref: "#/components/responses/SignedGet" }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  schemas:
+    SignedUpload:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        upload_url: { type: string }
+        method: { type: string, example: PUT }
+        headers: { type: object, additionalProperties: { type: string } }
+        file_uri: { type: string, example: "gs://<project>-stt-audio/files/<id>/audio" }
+        expires_in: { type: integer, example: 900 }
+    FileRow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        mime_type: { type: string }
+        size_bytes: { type: integer }
+        created: { type: string, format: date-time }
+        versions: { type: integer }
+        latest: { type: string, nullable: true, description: The newest version id. }
+        reference: { type: boolean }
+    Version:
+      type: object
+      properties:
+        id: { type: string, example: 20261202T101500Z-a1b2 }
+        file_id: { type: string, format: uuid }
+        created: { type: string, format: date-time }
+        label: { type: string }
+        image_tag: { type: string }
+        settings: { type: object, description: The transcribe settings of this run. }
+        run_seconds: { type: number }
+        setup: { type: object }
+        names: { type: object, additionalProperties: { type: string } }
+        response: { $ref: "#/components/schemas/InteractionResponse" }
+    Reference:
+      type: object
+      required: [turns]
+      properties:
+        language: { type: string, example: en }
+        turns:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [speaker, text]
+            properties:
+              speaker: { type: string, maxLength: 40 }
+              text: { type: string }
+              start: { description: Seconds or "mm:ss". Give start and end together. }
+              end: { description: Seconds or "mm:ss". }
+    Score:
+      type: object
+      properties:
+        file_id: { type: string, description: Only in /v1beta/scores rows. }
+        file_name: { type: string, description: Only in /v1beta/scores rows. }
+        version_id: { type: string }
+        setup: { type: string }
+        settings: { type: object }
+        wer: { type: number }
+        cpwer: { type: number }
+        mapping: { type: array, items: { type: array, items: { type: string } } }
+        der: { type: object, nullable: true }
+        ref_words: { type: integer }
+        ref_speakers: { type: integer }
+        hyp_speakers: { type: integer }
+        speed: { type: number, nullable: true, description: Audio seconds per run second. }
+    SpeakerName:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 40 }
+    Sample:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        file_id: { type: string, format: uuid }
+        file_name: { type: string }
+        version_id: { type: string }
+        start: { type: number }
+        end: { type: number }
+        seconds: { type: number }
+        created: { type: string, format: date-time }
+    Speaker:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created: { type: string, format: date-time }
+        samples:
+          type: array
+          items: { $ref: "#/components/schemas/Sample" }
+  responses:
+    Deleted:
+      description: Deleted.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              deleted: { type: string }
+    SignedGet:
+      description: A signed GET URL (15 minutes) for playback.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              url: { type: string }
+              mime_type: { type: string }
+              expires_in: { type: integer, example: 900 }

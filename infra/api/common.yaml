@@ -1,0 +1,75 @@
+# The common part of every model document: the shared text, the wake-up route and the shared answers.
+# infra/modules/api-docs reads it first. Format: an OpenAPI 3.0.3 fragment (info.description, tags, paths, components).
+# A gateway path is in the document only when its model has it (for example GET /health only with wake = true).
+info:
+  description: |
+    ## Authentication
+    Send the API key in the `x-api-key` header with every request. Click **Authorize** and paste the key.
+    A request without a valid key gets `401` or `403` from the gateway and never starts a GPU.
+
+    ## Platforms
+    The same model runs on more than 1 GPU platform. Pick one in the **Servers** list:
+    `<gateway>/<platform>/<route>` calls that platform; `<gateway>/<route>` calls the default platform.
+
+    ## Cold start and the wake-up route
+    Every model scales to 0. The first call after an idle time starts a container (1 to 5 minutes).
+    While a platform starts, the gateway answers `429` with `Retry-After: 30`. Retry the same call after 30 s.
+    Call `GET /health` (the wake-up route) to start a container before the real call. The wake-up route costs GPU time.
+tags:
+  - name: System
+    description: Wake-up and health.
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Wake up the model
+      operationId: wake
+      description: |
+        Starts a container when the platform has none, and waits for it (up to the gateway deadline of 300 s).
+        Warm: it answers `200` at once. On Vertex AI the proxy sends a scale-up call instead of a GET.
+        Each started container bills GPU time until it scales to 0 after its idle time (about 5 minutes).
+      responses:
+        "200":
+          description: A container runs and the model is loaded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "204":
+          description: Runpod only. The worker runs, but the model still loads.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/Starting" }
+        "503":
+          description: The model still loads (Vertex AI, Modal) or failed. Retry after 30 s.
+components:
+  schemas:
+    Error:
+      type: object
+      description: The error shape of the own services (Google API style).
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: integer, example: 400 }
+            message: { type: string }
+            status: { type: string, example: INVALID_ARGUMENT }
+  responses:
+    BadRequest:
+      description: The body is not valid. The message tells which field is wrong.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: The object does not exist.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: The `x-api-key` header is missing or not valid (gateway answer).
+    Starting:
+      description: The platform starts a container. Retry the same call after the `Retry-After` seconds.
+      headers:
+        Retry-After:
+          schema: { type: integer, example: 30 }

@@ -18,6 +18,8 @@ deployments/<name>/outputs.tf  output "ui" {...}     (each model owns its UI ent
 
 Never hard-code a gateway URL in `ui/`. The URL changes when the gateway is replaced.
 
+REST API documentation (`ui/api.html`, Swagger UI): a model on the `model` module with `api_docs` set also gets `api/<id>.json` from its `api_docs` output. When you change a route or a body field, edit its contract in `infra/api/` too (`infra/README.md`, "REST API documentation (Swagger UI)").
+
 ## The `ui` output
 
 ```hcl

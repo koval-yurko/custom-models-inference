@@ -124,3 +124,8 @@ output "ui_status" {
     platforms = [for p in var.platforms : { id = p, serve = contains(local.serving, p), parked = p == "runpod" && try(var.platform_options.runpod.workers_max, 1) == 0 }]
   }
 }
+
+output "api_docs" {
+  description = "OpenAPI 3.0.3 document of the gateway for Swagger UI (scripts/ui-deploy.py -> api/<id>.json). null without var.api_docs."
+  value       = try(module.api_docs[0].openapi, null)
+}

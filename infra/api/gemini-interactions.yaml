@@ -1,0 +1,202 @@
+# The Gemini Transcribe contract of every STT model (speech_engine/logic.py parse_request, build_response;
+# speech_engine/main.py). STT-A serves /v1beta/interactions; STT-B also /predict. Change this file with the parser.
+tags:
+  - name: Transcribe
+    description: Direct transcription on the GPU service. Nothing is saved. To keep the history, use the Files routes.
+paths:
+  /v1beta/interactions:
+    post:
+      tags: [Transcribe]
+      summary: Transcribe 1 audio
+      operationId: interactions
+      description: |
+        Gemini Interactions body with 1 audio item: inline base64 `data` (at most 20 MB), or a `uri`/`file_uri` of an
+        object in the audio bucket of the model (`gs://` or a signed `https://storage.googleapis.com/` URL, see
+        `POST /v1beta/uploads`). Audio is at most 30 minutes. 1 request at a time per container.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InteractionRequest" }
+            example:
+              input:
+                - { type: file, file_uri: "gs://<project>-stt-audio/files/<id>/audio" }
+              generation_config:
+                transcription_config:
+                  language_codes: [en]
+                  mode: { type: verbatim, diarization_mode: speaker, timestamp_granularities: [word] }
+      responses:
+        "200":
+          description: The transcript.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InteractionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/Starting" }
+        "503":
+          description: The models still load. Retry after 30 s.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /predict:
+    post:
+      tags: [Transcribe]
+      summary: Transcribe 1 audio (Vertex AI predict shape)
+      operationId: predict
+      description: The same work as `/v1beta/interactions`, in the Vertex AI predict shape. 1 instance only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [instances]
+              properties:
+                instances:
+                  type: array
+                  minItems: 1
+                  maxItems: 1
+                  items:
+                    type: object
+                    required: [audio_uri]
+                    properties:
+                      audio_uri: { type: string, description: gs:// or signed https URL in the audio bucket. }
+                      language: { type: string, example: en }
+                parameters:
+                  type: object
+                  properties:
+                    diarization: { type: boolean, default: true }
+                    vad: { type: boolean, default: false }
+                    word_timestamps: { type: boolean, default: true }
+      responses:
+        "200":
+          description: 1 prediction, the same object as the answer of `/v1beta/interactions`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  predictions:
+                    type: array
+                    items: { $ref: "#/components/schemas/InteractionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/Starting" }
+components:
+  schemas:
+    AudioInput:
+      type: object
+      description: Give `data`, or `uri` / `file_uri`.
+      properties:
+        type: { type: string, example: file }
+        data: { type: string, format: byte, description: Base64 audio, at most 20 MB. }
+        uri: { type: string }
+        file_uri: { type: string }
+    TranscriptionConfig:
+      type: object
+      properties:
+        language_codes:
+          type: array
+          maxItems: 1
+          items: { type: string, example: en }
+          description: 1 code. No code or more than 1 code means automatic language detection.
+        mode:
+          description: A string (verbatim, smart) or an object.
+          oneOf:
+            - type: string
+              enum: [verbatim, smart]
+            - type: object
+              properties:
+                type: { type: string, enum: [verbatim, smart], default: verbatim }
+                diarization_mode:
+                  type: string
+                  enum: [speaker]
+                  description: Verbatim only. Each word gets a speaker label (spk_1, spk_2, ...).
+                timestamp_granularities:
+                  type: array
+                  items: { type: string, enum: [word] }
+                  description: Verbatim only. Each word gets start and end offsets.
+        num_speakers: { type: integer, minimum: 1, maximum: 8, description: Extension. The exact speaker count, when known. }
+        vad: { type: boolean, default: false, description: Extension. Skip the parts without speech. }
+        known_speakers:
+          type: array
+          maxItems: 100
+          description: Extension (the speaker library). Matched speakers get their library id as label.
+          items:
+            type: object
+            required: [id, samples]
+            properties:
+              id: { type: string, format: uuid }
+              samples:
+                type: array
+                minItems: 1
+                maxItems: 10
+                items:
+                  type: object
+                  required: [id]
+                  properties:
+                    id: { type: string, format: uuid }
+                    uri: { type: string, description: The WAV clip in the audio bucket. }
+                    embedding: { type: string, description: A cached vector of this service. }
+        embedding_model:
+          type: string
+          description: Extension. The model of the cached embeddings. It must be the diarization model of this service.
+    InteractionRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items: { $ref: "#/components/schemas/AudioInput" }
+        generation_config:
+          type: object
+          properties:
+            transcription_config: { $ref: "#/components/schemas/TranscriptionConfig" }
+    WordInfo:
+      type: object
+      properties:
+        type: { type: string, example: word_info }
+        text: { type: string }
+        speaker: { type: string, example: spk_1 }
+        start_offset: { type: string, example: 1.250s }
+        end_offset: { type: string, example: 1.610s }
+    InteractionResponse:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, example: completed }
+        model: { type: string }
+        output_text: { type: string, description: The whole transcript, 1 line per speaker turn. }
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string, example: model_output }
+              content:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type: { type: string, example: text }
+                    text: { type: string }
+                    annotations:
+                      type: array
+                      description: Only with diarization_mode or word timestamps.
+                      items: { $ref: "#/components/schemas/WordInfo" }
+        setup:
+          type: object
+          description: The models and the platform that made this answer (for the evaluation).
+          properties:
+            asr: { type: string }
+            aligner: { type: string }
+            diarization: { type: string }
+            image_tag: { type: string }
+            platform: { type: string }
+            gpu: { type: string }
+        speaker_match:
+          type: object
+          description: Only with known_speakers. Which cluster matched which known speaker, with the scores.

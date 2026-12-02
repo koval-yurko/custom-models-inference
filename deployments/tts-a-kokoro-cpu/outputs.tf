@@ -46,3 +46,9 @@ output "ui" {
     status = { version = local.image, platforms = [{ id = "cloudrun", serve = true }] }
   }
 }
+
+# The Swagger UI documentation (scripts/ui-deploy.py -> api/<id>.json).
+output "api_docs" {
+  description = "OpenAPI 3.0.3 document of the gateway."
+  value       = module.api_docs.openapi
+}

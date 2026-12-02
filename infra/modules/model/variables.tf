@@ -94,3 +94,13 @@ variable "wake" {
   type        = bool
   default     = false
 }
+
+variable "api_docs" {
+  description = "REST API documentation (infra/modules/api-docs): the title, a text about the model and the contract names in infra/api/ (without .yaml; common is always first). null: no documentation and no drift check."
+  type = object({
+    title       = string
+    description = optional(string, "")
+    contracts   = list(string)
+  })
+  default = null
+}

@@ -41,6 +41,10 @@ run "gateway_requires_api_key" {
     error_message = "every path needs an OPTIONS operation without the API key, for the browser CORS preflight"
   }
   assert {
+    condition     = keys(output.api_docs.paths) == ["/health", "/v1/chat/completions"] && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal", "runpod"]
+    error_message = "the Swagger UI document has every gateway route once (no platform prefix) and 1 server per serving platform plus the default"
+  }
+  assert {
     condition     = keys(module.model.openapi.paths) == ["/health", "/modal/health", "/modal/v1/chat/completions", "/runpod/health", "/runpod/v1/chat/completions", "/v1/chat/completions"]
     error_message = "the gateway exposes the chat route and the wake route (GET /health): the old path and 1 path per serving platform (modal, runpod; vertex has serve: false)"
   }

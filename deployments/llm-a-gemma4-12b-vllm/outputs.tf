@@ -75,3 +75,9 @@ output "ui" {
     status = module.model.ui_status
   }
 }
+
+# The Swagger UI documentation (scripts/ui-deploy.py -> api/<id>.json).
+output "api_docs" {
+  description = "OpenAPI 3.0.3 document of the gateway."
+  value       = module.model.api_docs
+}

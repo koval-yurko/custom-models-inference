@@ -56,3 +56,12 @@ run "gateway_requires_api_key" {
     error_message = "the gateway ID stays (the API in infra/core/gateways.tf, moved.tf keeps the gateway)"
   }
 }
+
+run "api_docs" {
+  command = apply
+
+  assert {
+    condition     = keys(output.api_docs.paths) == ["/extract", "/generate", "/health"] && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal", "runpod"]
+    error_message = "the Swagger UI document has every gateway route once (no platform prefix) and 1 server per serving platform plus the default"
+  }
+}

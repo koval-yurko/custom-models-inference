@@ -1,0 +1,85 @@
+# The own LLM-B routes (deployments/llm-b-qwen35-9b-fastapi/image/app.py GenerateIn, ExtractIn).
+# Change this file with the pydantic models of app.py.
+tags:
+  - name: Generate
+    description: Plain text generation and JSON extraction. Thinking is off; the answer has no reasoning text.
+paths:
+  /generate:
+    post:
+      tags: [Generate]
+      summary: Generate text
+      operationId: generate
+      description: Sends the prompt as 1 user message and returns the whole answer. No streaming.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string, minLength: 1 }
+                max_tokens: { type: integer, minimum: 1, maximum: 4096, default: 512 }
+                temperature: { type: number, minimum: 0, maximum: 2, default: 0.7 }
+            example: { prompt: Write 1 sentence about Kraków., max_tokens: 128 }
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text: { type: string }
+        "400": { $ref: "#/components/responses/FastApiError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/FastApiError" }
+        "429": { $ref: "#/components/responses/Starting" }
+        "503": { $ref: "#/components/responses/FastApiError" }
+  /extract:
+    post:
+      tags: [Generate]
+      summary: Extract JSON from text
+      operationId: extract
+      description: |
+        Returns JSON that matches `schema` (structured outputs, temperature 0). Without `schema` the model
+        extracts people, organizations, places and dates.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1 }
+                schema: { type: object, description: A JSON schema of the answer. }
+                max_tokens: { type: integer, minimum: 1, maximum: 4096, default: 1024 }
+            example: { text: Maria Nowak met the Acme team in Warsaw on 3 May 2026. }
+      responses:
+        "200":
+          description: The extracted data.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+              example: { data: { people: [Maria Nowak], organizations: [Acme], places: [Warsaw], dates: [3 May 2026] } }
+        "400": { $ref: "#/components/responses/FastApiError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/FastApiError" }
+        "429": { $ref: "#/components/responses/Starting" }
+        "502":
+          description: The output is not complete JSON. Raise max_tokens.
+        "503": { $ref: "#/components/responses/FastApiError" }
+components:
+  responses:
+    FastApiError:
+      description: "400: the prompt is too long for the context. 422: a field is not valid. 503: the model still loads."
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              detail: { description: A text, or a list of field errors (422). }
