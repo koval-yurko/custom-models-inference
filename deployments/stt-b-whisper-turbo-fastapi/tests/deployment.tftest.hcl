@@ -27,6 +27,11 @@ override_data {
   values = { email = "stt-a-qwen3-asr-diar-api@p.iam.gserviceaccount.com" }
 }
 
+override_data {
+  target = data.google_cloud_run_v2_service.stt_api
+  values = { name = "stt-a-qwen3-asr-diar-api", uri = "https://stt-api" }
+}
+
 variables {
   project_id      = "p"
   modal_workspace = "ws"
@@ -75,5 +80,22 @@ run "platforms_and_modal" {
   assert {
     condition     = output.targets.modal.url == "https://ws--stt-b-whisper-turbo-fastapi.modal.run"
     error_message = "the Modal URL follows the app name"
+  }
+}
+
+run "own_ui_page" {
+  command = apply
+
+  assert {
+    condition     = output.ui.type == "stt" && [for m in output.ui.features.models : m.id] == ["stt-b"] && output.ui.features.wake == "/health"
+    error_message = "STT-B has its own STT tab: every run uses stt-b, and Wake up calls the STT-B /health"
+  }
+  assert {
+    condition     = [for p in output.ui.platforms : p.id] == ["modal", "vertex"]
+    error_message = "the platform picker lists the STT-B platforms that serve"
+  }
+  assert {
+    condition     = google_cloud_run_v2_service_iam_member.stt_api_gateway.name == "stt-a-qwen3-asr-diar-api" && google_cloud_run_v2_service_iam_member.stt_api_gateway.role == "roles/run.invoker"
+    error_message = "the STT-B gateway may call the STT-A files service"
   }
 }

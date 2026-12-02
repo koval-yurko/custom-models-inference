@@ -90,7 +90,7 @@ variable "proxy_invokers" {
 
 
 variable "wake" {
-  description = "Expose spec.health_route as a GET route on the gateway (a wake-up call for the UI). Use it for targets that append the path (Modal, Runpod): a fixed Vertex AI :rawPredict URL has no health route."
+  description = "Expose spec.health_route as a GET route on the gateway (a wake-up call for the UI). Modal and Runpod get the GET as it is. Vertex AI routes no GET, so the proxy sends POST {} to the target instead (429: a replica is starting; any other answer: a replica runs)."
   type        = bool
   default     = false
 }

@@ -46,27 +46,10 @@ locals {
   # Gateway ID and API ID. The API itself and the shared API key are in infra/core/gateways.tf (local.gateway_apis).
   gateway_id = "stt-a-qwen3-asr-diar"
 
-  # The STT API service paths (stt_api.tf): their own backend, not the CORS proxy. Each also gets /<platform><path>.
-  # transcribe waits for the GPU and scores reads every version, so they get 300 s; the other routes answer at once.
-  files_paths = {
-    "/v1beta/uploads"                                = ["post"]
-    "/v1beta/files"                                  = ["get"]
-    "/v1beta/files/{id}"                             = ["get", "delete"]
-    "/v1beta/files/{id}/transcribe"                  = ["post"]
-    "/v1beta/files/{id}/audio"                       = ["get"]
-    "/v1beta/files/{id}/reference"                   = ["get", "put", "delete"]
-    "/v1beta/files/{id}/versions/{version_id}"       = ["get", "delete"]
-    "/v1beta/files/{id}/versions/{version_id}/names" = ["put"]
-    "/v1beta/files/{id}/versions/{version_id}/score" = ["get"]
-    "/v1beta/scores"                                 = ["get"]
-    # The speaker library (stt_api/speakers.py).
-    "/v1beta/speakers"                                = ["get", "post"]
-    "/v1beta/speakers/{id}"                           = ["put", "delete"]
-    "/v1beta/speakers/{id}/samples"                   = ["post"]
-    "/v1beta/speakers/{id}/samples/{sample_id}"       = ["delete"]
-    "/v1beta/speakers/{id}/samples/{sample_id}/audio" = ["get"]
-  }
-  long_paths = ["/v1beta/files/{id}/transcribe", "/v1beta/scores"]
+  # The STT API service paths (stt_api.tf) on the gateway. STT-B reads the same file for its own UI page.
+  files       = yamldecode(file("${path.module}/files_paths.yaml"))
+  files_paths = local.files.paths
+  long_paths  = local.files.long
 }
 
 module "model" {
@@ -78,6 +61,8 @@ module "model" {
   name           = "stt-a-qwen3-asr-diar" # base name on every platform (the current Vertex AI name: keeps the endpoint)
   gateway_id     = local.gateway_id
   platforms      = local.platforms
+  # GET /health on the gateway: the wake-up call of the UI (Modal and Runpod get the GET; for Vertex AI the proxy sends POST {}).
+  wake = true
 
   spec = {
     # Own image, built by services/speech_engine/cloudbuild.yaml into the infra/core models repo.

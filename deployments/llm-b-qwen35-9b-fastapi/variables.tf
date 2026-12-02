@@ -20,3 +20,8 @@ variable "gateway_region" {
   type        = string
   default     = "europe-west1"
 }
+
+variable "modal_workspace" {
+  description = "Modal workspace name (.env MODAL_PROFILE). The Modal web URL is https://<workspace>--llm-b-qwen35-9b-fastapi.modal.run."
+  type        = string
+}

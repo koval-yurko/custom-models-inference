@@ -14,7 +14,7 @@ Speech to text with a speaker for each word, behind the Gemini 3.5 Transcribe co
   - `POST /v1beta/uploads` and `/v1beta/files...` go to the CPU STT API service `stt-a-qwen3-asr-diar-api` (`services/stt_api/`, own small image). It gives signed `PUT` URLs (15 minutes, up to 500 MB) for `gs://<project_id>-stt-audio/files/<id>/audio`, lists the files, and keeps the transcript history. "Transcribe again" calls the GPU through the CORS proxy (`<proxy>/<platform>/v1beta/interactions`; the path prefix picks the platform) with a signed `GET` URL of the audio, and saves the answer as a new version. The files are the same on both platforms.
 - Files and versions are kept until a user deletes them (no automatic delete). The UI and `DELETE /v1beta/files/<id>`, `.../versions/<version_id>` and `.../reference` delete them. Only runs of `POST /v1beta/files/<id>/transcribe` are saved. A direct `/v1beta/interactions` call is not saved, so test scripts use `transcribe`.
 - The test UI has a tab for it (type `stt`): the files list, the versions of a file, "Transcribe again" with a label, and 2 versions side by side.
-- STT-B: `deploy.yaml` `models: [stt-b]` connects [STT-B (Whisper turbo)](../stt-b-whisper-turbo-fastapi/README.md) to this files flow. The STT API service then gets the STT-B proxy (`MODELS` env, from the STT-B `deploy.yaml` and the proxy found by name), and the STT tab gets a `Model` select and a `VAD` checkbox. Apply STT-B first. The speech engine also serves `POST /predict` (the Vertex AI `instances` format, see the STT-B README); on Vertex AI, STT-A has a fixed `:rawPredict` route, so `/predict` works there only through STT-B.
+- STT-B: `deploy.yaml` `models: [stt-b]` connects [STT-B (Whisper turbo)](../stt-b-whisper-turbo-fastapi/README.md) to this files flow. The STT API service then gets the STT-B proxy (`MODELS` env, from the STT-B `deploy.yaml` and the proxy found by name), STT-B has its own UI tab (STT-B README, "UI page"), so the STT-A tab runs only STT-A. Apply STT-B first, and apply STT-B again after an STT-A apply that changes `files_paths.yaml`. The speech engine also serves `POST /predict` (the Vertex AI `instances` format, see the STT-B README); on Vertex AI, STT-A has a fixed `:rawPredict` route, so `/predict` works there only through STT-B.
 - Evaluation: see [Evaluation](#evaluation). A reference transcript per file gives each version a WER, cpWER and DER score, and the UI shows the mean per setup.
 
 ## Code layout
@@ -98,7 +98,7 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
      --substitutions=_REGION=$GCP_REGION,_TAG=0.2.8 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.1 --region=$GCP_REGION
    ```
 4. Apply. Step 1 (`hcp-sync.py`) made the Runpod secrets `slack_bot_token` and `slack_channel` (see [Runpod (own images: Slack from the container)](../../infra/README.md#runpod-own-images-slack-from-the-container)). Without them, the worker sends no Slack message. The apply makes the Vertex AI endpoint, the Runpod volume, template and endpoint, the gateway, the CORS proxy, the STT API service and the Slack alerts.
    ```sh
@@ -130,11 +130,11 @@ Use these steps after a code change. Run the commands from the repo root. The sp
      --substitutions=_REGION=$GCP_REGION,_TAG=0.2.8 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.1 --region=$GCP_REGION
    gcloud artifacts docker images list $GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/models --include-tags \
      --filter="package~stt-a-qwen3-asr-diar" --format="table(package,tags)"
    ```
-   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.8` and `stt-a-qwen3-asr-diar-api` with tag `0.6.0`.
+   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.8` and `stt-a-qwen3-asr-diar-api` with tag `0.6.1`.
 2. Undeploy the GPU model. The model upload holds the image tag, so a new image needs a new upload.
    ```sh
    ./scripts/deploy.py undeploy deployments/stt-a-qwen3-asr-diar

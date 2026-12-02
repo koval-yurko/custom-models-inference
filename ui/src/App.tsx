@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PlatformPicker } from "./components";
+import { PlatformPicker, WakeUp } from "./components";
 import { choosePlatform, getApiKey, hashPick, getPlatform, loadModels, parseHash, setApiKey, setPlatform, withPlatform, type ModelConfig, type StatusRow } from "./config";
 import { Home } from "./Home";
 import { PANELS } from "./panels";
@@ -80,6 +80,9 @@ export default function App() {
                 {m.title} <small>{m.type} · {m.model} · {chosen ? `${chosen.label} · ` : ""}{model.base_url}</small>
               </h1>
               {chosen && m.platforms!.length >= 2 && <PlatformPicker platforms={m.platforms!} value={chosen.id} onChange={(p) => pick(m.id, p)} />}
+              {typeof m.features.wake === "string" && (
+                <WakeUp model={model} platform={chosen?.id} parked={status.find((r) => r.id === m.id)?.platforms.find((p) => p.id === chosen?.id)?.state === "parked"} />
+              )}
               {chosen?.cold_start === "hold" && (
                 <p className="info">{chosen.label} holds the request until a replica is ready. The first call can take several minutes; the chat shows the wait and sends again after a gateway time limit.</p>
               )}

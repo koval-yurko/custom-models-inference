@@ -108,3 +108,25 @@ run "command_required" {
   }
   expect_failures = [output.target]
 }
+
+run "image_option_for_a_stock_spec" {
+  command = plan
+  variables {
+    spec = {
+      image        = { stock = "vllm/vllm-openai:v0.33.0" }
+      args         = []
+      health_route = "/health"
+      routes       = ["/v1/chat/completions"]
+    }
+    options = {
+      workspace = "ws"
+      command   = ["vllm", "serve", "/models/m"]
+      image     = "llm-a-gemma4-12b-vllm:0.1.0"
+    }
+  }
+
+  assert {
+    condition     = output.modal.image == "us-central1-docker.pkg.dev/p/models/llm-a-gemma4-12b-vllm:0.1.0"
+    error_message = "options.image is the own image on Modal when the spec has a stock image"
+  }
+}

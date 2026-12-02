@@ -47,6 +47,26 @@ data "google_service_account" "stt_api" {
   account_id = "stt-a-qwen3-asr-diar-api"
 }
 
+# The own UI page of STT-B uses the STT-A files service (the same files and speaker library as the STT-A page). This
+# gateway routes its paths to that service, so the page needs only this gateway: its Wake up button starts STT-B.
+data "google_cloud_run_v2_service" "stt_api" {
+  project  = var.project_id
+  location = var.region
+  name     = "stt-a-qwen3-asr-diar-api"
+}
+
+locals {
+  files = yamldecode(file("${path.module}/../stt-a-qwen3-asr-diar/files_paths.yaml"))
+}
+
+resource "google_cloud_run_v2_service_iam_member" "stt_api_gateway" {
+  project  = var.project_id
+  location = var.region
+  name     = data.google_cloud_run_v2_service.stt_api.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${module.model.gateway_service_account_email}"
+}
+
 module "model" {
   source = "../../infra/modules/model"
 
@@ -56,6 +76,8 @@ module "model" {
   name           = local.gateway_id
   gateway_id     = local.gateway_id
   platforms      = local.platforms
+  # GET /health on the gateway: the wake-up call of the UI (Modal gets the GET; for Vertex AI the proxy sends POST {}).
+  wake = true
 
   spec = {
     # Own image, built by services/whisper_engine/cloudbuild.yaml into the infra/core models repo.
@@ -114,6 +136,11 @@ module "model" {
     }
   }
 
+  extra_paths = { for p, methods in local.files.paths : p => {
+    backend_url = data.google_cloud_run_v2_service.stt_api.uri
+    methods     = methods
+    deadline    = contains(local.files.long, p) ? 300 : 30
+  } }
   proxy_invokers = [data.google_service_account.stt_api.email]
 }
 

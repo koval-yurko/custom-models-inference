@@ -13,6 +13,11 @@ output "vertex" {
   value = module.model.vertex
 }
 
+# scripts/platforms/modal.py reads this output.
+output "modal" {
+  value = module.model.modal
+}
+
 # scripts/deploy.py reads these outputs.
 output "platforms" {
   description = "Platform ids in order. The first one is the default."
@@ -61,7 +66,8 @@ output "ui" {
     features = {
       stream      = true # SSE: needs scripts/gateway-streaming.py
       max_tokens  = 1024
-      max_context = 32768 # --max-model-len in main.tf
+      max_context = 32768     # --max-model-len in main.tf
+      wake        = "/health" # the wake-up route (model option wake = true); the user clicks it, never on load
     }
     # 1 entry per platform: { id, label, base_url, cold_start }. cold_start is per platform (retry-429: the UI retries a real 429 every 30 s).
     platforms = module.model.ui_platforms

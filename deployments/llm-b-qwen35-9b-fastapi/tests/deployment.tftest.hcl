@@ -26,7 +26,8 @@ override_data {
 }
 
 variables {
-  project_id = "p"
+  project_id      = "p"
+  modal_workspace = "ws"
 }
 
 run "custom_container_on_vertex" {
@@ -61,8 +62,8 @@ run "custom_container_on_vertex" {
     error_message = "the engine env stays; Vertex AI (L4) keeps the fp8 KV cache default of app.py"
   }
   assert {
-    condition     = output.targets.vertex.append_path == true && endswith(output.targets.vertex.url, "/invoke")
-    error_message = "the proxy appends the route to the :invoke base"
+    condition     = !contains(output.platforms, "vertex") || (output.targets.vertex.append_path == true && endswith(output.targets.vertex.url, "/invoke"))
+    error_message = "the proxy appends the route to the :invoke base (when vertex serves in deploy.yaml)"
   }
 }
 
@@ -95,11 +96,28 @@ run "ui_platforms" {
     error_message = "the tab gets a platform picker; both platforms retry a 429"
   }
   assert {
-    condition     = output.ui.base_url == "${output.gateway_url}/vertex" && output.ui.type == "llm-routes" && output.ui.features.routes == ["/generate", "/extract"]
+    condition     = output.ui.base_url == "${output.gateway_url}/modal" && output.ui.type == "llm-routes" && output.ui.features.routes == ["/generate", "/extract"] && output.ui.features.wake == "/health"
     error_message = "the default platform is the first; the panel gets the routes"
   }
   assert {
-    condition     = output.ui.status.version == "llm-b-qwen35-9b-fastapi:0.2.3" && [for p in output.ui.status.platforms : p.id] == ["vertex", "runpod"] && alltrue([for p in output.ui.status.platforms : p.serve == contains(output.platforms, p.id)])
+    condition     = output.ui.status.version == "llm-b-qwen35-9b-fastapi:0.2.3" && [for p in output.ui.status.platforms : p.id] == ["modal", "vertex", "runpod"] && alltrue([for p in output.ui.status.platforms : p.serve == contains(output.platforms, p.id)])
     error_message = "the Home page gets the image and every platform of deploy.yaml with its serve flag"
+  }
+}
+
+run "modal_engine" {
+  command = apply
+
+  assert {
+    condition     = output.platforms[0] == "modal" && output.modal.image == "us-central1-docker.pkg.dev/p/models/llm-b-qwen35-9b-fastapi:0.2.3" && output.modal.command == ["python3", "/app/app.py"]
+    error_message = "Modal is the default platform and runs the own image with its ENTRYPOINT as command"
+  }
+  assert {
+    condition     = output.modal.env.MODEL == "/models/qwen3.5-9b-fp8/model" && output.modal.hf_repos == { model = "RedHatAI/Qwen3.5-9B-FP8-dynamic" } && output.modal.env.KV_CACHE_DTYPE == "auto"
+    error_message = "the engine reads the Volume folder that modal.py fills; no FP8 KV cache (the A10 has no FP8)"
+  }
+  assert {
+    condition     = output.modal.env.SLACK_TITLE == "LLM-B Qwen3.5 9B on Modal"
+    error_message = "app.py posts its own Slack messages on Modal"
   }
 }

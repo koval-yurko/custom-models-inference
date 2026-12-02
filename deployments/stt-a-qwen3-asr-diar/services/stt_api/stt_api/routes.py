@@ -170,9 +170,12 @@ def route(method, path, body, store, gpu, cfg, now):
             speakers.cache_embeddings(store, known, new, (answer_json.get("setup") or {}).get("diarization"))
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+    setup = answer_json.get("setup")
+    # The image of the model that answered (STT-B has its own image); IMAGE_TAG (the STT-A image) when the answer has none.
+    image_tag = (setup.get("image_tag") if isinstance(setup, dict) else None) or cfg["image_tag"]
     version = {"id": new_version_id(t, secrets.token_hex(2)), "file_id": fid, "created": iso(t),
-               "label": body.get("label", ""), "image_tag": cfg["image_tag"], "settings": settings,
-               "run_seconds": round(time.monotonic() - t0, 1), "setup": answer_json.get("setup"),
+               "label": body.get("label", ""), "image_tag": image_tag, "settings": settings,
+               "run_seconds": round(time.monotonic() - t0, 1), "setup": setup,
                "response": answer_json}
     store.write(f"{base}versions/{version['id']}.json", json.dumps(version).encode(), "application/json")
     return 201, version

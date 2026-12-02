@@ -14,3 +14,14 @@ variable "gateway_region" {
   type        = string
   default     = "europe-west1"
 }
+
+variable "image_tag" {
+  description = "Tag of the Modal image that image/cloudbuild.yaml pushed to the models repo (Vertex AI and Runpod use the stock image)."
+  type        = string
+  default     = "0.1.0"
+}
+
+variable "modal_workspace" {
+  description = "Modal workspace name (.env MODAL_PROFILE). The Modal web URL is https://<workspace>--llm-a-gemma4-12b-vllm.modal.run."
+  type        = string
+}

@@ -1,13 +1,13 @@
-# LLM-B: Qwen3.5-9B FP8 in an own FastAPI + vLLM image, on Vertex AI and Runpod
+# LLM-B: Qwen3.5-9B FP8 in an own FastAPI + vLLM image, on Modal and Runpod
 
-The deployment calls the module `infra/modules/model` with `platforms = ["vertex", "runpod"]` (see `infra/README.md`, section "Module: model (platforms)"). Vertex AI is the default platform for the old paths.
+The deployment calls the module `infra/modules/model` with the platforms of `deploy.yaml`: `modal` (the default for the old paths since 2026-12-01, see [Move to Modal](#move-to-modal-2026-12-01)), `vertex` (`serve: false`) and `runpod` (see `infra/README.md`, section "Module: model (platforms)"). The wake-up route `GET /health` is on the gateway; the UI calls it only on a click of `Wake up`.
 
 - Model `RedHatAI/Qwen3.5-9B-FP8-dynamic` (Apache 2.0, about 14 GB with the MTP and vision files). Qwen publishes no FP8 build of the 9B model. The Red Hat build is the FP8 build that vLLM documents, and it has the most downloads.
 - Image `image/`: `FROM vllm/vllm-openai:v0.33.0` and `app.py`. `app.py` is a FastAPI app that runs the vLLM engine (`AsyncLLM`, the v1 `AsyncLLMEngine`) in the same process. Uvicorn runs 1 process. It follows the container contract: it reads `PORT` (else `AIP_HTTP_PORT`, else 8080) and `MODEL` (else `AIP_STORAGE_URI`).
 - Vertex AI: private dedicated endpoint in `us-central1`, `g2-standard-8`, 1 `NVIDIA_L4`, 0 to 1 replica, 300 s idle time. Vertex AI gives the weights path as `AIP_STORAGE_URI` (`gs://<project_id>-models/qwen3.5-9b-fp8/`), and vLLM streams the weights from GCS (`runai_streamer`). The KV cache is FP8.
 - Runpod (since 2026-11-24): 1 load balancing endpoint `llm-b-qwen35-9b-fastapi`, pools `AMPERE_24` and `ADA_24`, only L4 ($0.75/h serverless) and RTX 4090 ($1.34/h) in EU-RO-1 (`excluded_types` removes the A5000 and the RTX PRO 6000 MIG slice; the RTX 3090 is not in EU-RO-1; Runpod has no GPU order, so a worker starts on any of them with capacity), FlashBoot off, 0 to 1 worker, 300 s idle time. The image comes from the `models` repo with the `infra/core` registry credential `gcp-models`. The weights are on 1 network volume in `EU-RO-1` (40 GB: the S3 copy needs about 2 times the largest file, see below; 1 copy only, because each copy bills $0.07/GB/month, see `docs/research/11-weights-storage-options.md`) at `/runpod-volume/qwen3.5-9b-fp8` (env `MODEL`). `scripts/runpod-weights.py` copies them there from GCS. EU-RO-1 had the most 24 GB stock of the data centers with the S3 API on 2026-11-27 (RTX 4090 MEDIUM, L4 LOW). The KV cache uses the model dtype (`KV_CACHE_DTYPE=auto`), because the RTX 3090 (Ampere) has no native FP8. vLLM runs the FP8 weights on Ampere as W8A16.
 - Vertex AI routes: no `predict_route`, so `:invoke` reaches every route of `app.py`. `:predict` and `:rawPredict` are off.
-- Public API Gateway `llm-b-qwen35-fastapi` checks `x-api-key` and lets through only `POST /generate` and `POST /extract`. Each path is there 3 times: the old path (Vertex AI), `/vertex/...` and `/runpod/...`. Behind it, the private Cloud Run service `llm-b-qwen35-fastapi-proxy` forwards each call to the platform and adds CORS headers. The test UI has a tab for it (type `llm-routes`) with a platform picker.
+- Public API Gateway `llm-b-qwen35-fastapi` checks `x-api-key` and lets through only `POST /generate`, `POST /extract` and the wake-up route `GET /health`. Each path is there once per serving platform plus the old path (the default platform): `/modal/...` and `/runpod/...` since 2026-12-01. Behind it, the private Cloud Run service `llm-b-qwen35-fastapi-proxy` forwards each call to the platform and adds CORS headers. The test UI has a tab for it (type `llm-routes`) with a platform picker.
 - Direct calls to the Vertex AI endpoint need `aiplatform.endpoints.predict` on the project.
 
 | Route | Body | Answer |
@@ -74,6 +74,37 @@ To change the code:
    ./scripts/deploy.py deploy deployments/llm-b-qwen35-9b-fastapi
    ```
    Skip the 2 `deploy.py` commands when only Runpod changes.
+
+## Move to Modal (2026-12-01)
+
+User decision 2026-12-01: LLM-B serves on Modal, because Modal had GPU capacity when Vertex AI waited 20 to 42 minutes for an L4. `deploy.yaml` lists `modal` first (the default platform), keeps `vertex` with `serve: false` (the endpoint stays, no model is deployed) and keeps Runpod as it was. Modal: L4 first, then A10 or A10G (`KV_CACHE_DTYPE=auto`: the A10 has no native FP8), 0 to 1 container, 300 s idle time, weights in the Modal Volume `llm-b-weights` (folder `model`, filled from Hugging Face by `scripts/platforms/modal.py`). `app.py` posts "ready" and "scaled to 0" to Slack itself (`SLACK_TITLE` "LLM-B Qwen3.5 9B on Modal").
+
+Do [Modal setup (once)](../../infra/README.md#modal-setup-once) first. Run the commands from the repo root.
+
+1. Sync the HCP workspaces. `hcp-sync.py` finds the new variable `modal_workspace` in this folder and writes it (from `MODAL_PROFILE`).
+   ```sh
+   ./scripts/hcp-sync.py --dry-run
+   ./scripts/hcp-sync.py
+   ```
+2. Check the change.
+   ```sh
+   ./scripts/check.py deployments/llm-b-qwen35-9b-fastapi
+   ```
+3. Plan and apply. The plan makes a new API config (the `/modal/...` paths and the wake-up route `GET /health`), updates the gateway and the CORS proxy in place, and removes the Vertex AI target from the proxy. Stop if the plan replaces the gateway or destroys the Vertex AI endpoint.
+   ```sh
+   cd deployments/llm-b-qwen35-9b-fastapi && terraform init && terraform plan && terraform apply && cd ../..
+   ```
+4. Deploy the Modal app. The script fills the Volume from Hugging Face (the first time only), then runs `modal deploy`. At the end it runs `ui-deploy.py --config-only`.
+   ```sh
+   ./scripts/deploy.py deploy deployments/llm-b-qwen35-9b-fastapi
+   ./scripts/deploy.py status deployments/llm-b-qwen35-9b-fastapi   # modal: deployed
+   ```
+5. Update the test UI. The tab gets the platforms Modal and Runpod, and the `Wake up` button.
+   ```sh
+   ./scripts/ui-deploy.py
+   ```
+
+To serve on Vertex AI again: set `serve: true` for `vertex` in `deploy.yaml`, apply, then run `./scripts/deploy.py deploy deployments/llm-b-qwen35-9b-fastapi --platform vertex` (steps of [Deploy](#deploy)).
 
 ## First plan after the move to the model module (2026-11-24)
 

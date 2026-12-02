@@ -13,7 +13,7 @@ output "target" {
 
   precondition {
     condition     = local.own != null && length(local.name) <= 63 && can(var.options.workspace) && length(try(var.options.command, [])) > 0
-    error_message = "platform-modal needs spec.image.own, options.workspace, options.command, and a name of 63 characters or less."
+    error_message = "platform-modal needs spec.image.own (or options.image), options.workspace, options.command, and a name of 63 characters or less."
   }
 }
 

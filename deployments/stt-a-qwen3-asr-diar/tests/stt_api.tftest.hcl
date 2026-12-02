@@ -34,7 +34,7 @@ run "stt_api_service" {
   command = apply
 
   assert {
-    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.6.0"
+    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.6.1"
     error_message = "the STT API service runs its own image from the models repo (services/stt_api/cloudbuild.yaml)"
   }
   assert {
@@ -69,8 +69,8 @@ run "stt_api_service" {
     error_message = "the STT API service calls the GPU through the CORS proxy; a path prefix picks the platform"
   }
   assert {
-    condition     = [for m in output.ui.features.models : m.id] == concat(["stt-a"], sort(tolist(local.models)))
-    error_message = "the UI gets stt-a first, then the models of deploy.yaml"
+    condition     = [for m in output.ui.features.models : m.id] == ["stt-a"]
+    error_message = "the STT-A tab runs only stt-a; STT-B has its own tab"
   }
   assert {
     condition     = module.model.proxy_extra_invoker_count == 1

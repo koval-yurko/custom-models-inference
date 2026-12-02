@@ -5,9 +5,9 @@ import { LANGS, pct, refSummary, scoreTone, setupShort, vtime, type LibSpeaker, 
 export interface NewRun { lang: string; diarize: boolean; label: string; useLibrary: boolean; speakerIds: string[]; numSpeakers: number; model: string; vad: boolean }
 export const NEW_RUN: NewRun = { lang: "", diarize: true, label: "", useLibrary: true, speakerIds: [], numSpeakers: 0, model: "stt-a", vad: false };
 
-/** The body of POST /v1beta/files/<id>/transcribe. model only with a model choice; vad only for a model other than STT-A. */
+/** The body of POST /v1beta/files/<id>/transcribe. model only when features.models lists it; vad only for a model other than STT-A. */
 export function runBody(r: NewRun, models: SttModel[] = []) {
-  const pick = models.length > 1 && models.some((m) => m.id === r.model) ? r.model : "";
+  const pick = models.some((m) => m.id === r.model) ? r.model : "";
   return {
     ...(r.lang ? { language_codes: [r.lang] } : {}),
     diarization: r.diarize,
@@ -147,7 +147,7 @@ export default function History({ versions, scores, reference, row, ticked, run,
                 {newRun.useLibrary && <LibraryPick lib={lib} run={newRun} onRun={onNewRun} />}
               </>
             )}
-            {models.length > 1 && newRun.model !== "stt-a" && (
+            {models.some((m) => m.id === newRun.model) && newRun.model !== "stt-a" && (
               <label className="inline" title="faster-whisper vad_filter: skip the silence before Whisper">
                 <input type="checkbox" checked={newRun.vad} onChange={(e) => onNewRun({ ...newRun, vad: e.target.checked })} /> VAD
               </label>

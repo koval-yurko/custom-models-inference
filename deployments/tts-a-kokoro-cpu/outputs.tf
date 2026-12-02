@@ -39,6 +39,8 @@ output "ui" {
       default_voice = "af_heart"
       formats       = ["mp3", "wav", "opus", "flac", "pcm"]
       sample_rate   = 24000 # of the "pcm" format: 16-bit mono
+      # The wake-up route: a cheap GET that starts a Cloud Run instance (CPU, a few seconds). The user clicks it.
+      wake = "/v1/audio/voices"
     }
     # The Home page of the UI: 1 platform, Cloud Run, always serving.
     status = { version = local.image, platforms = [{ id = "cloudrun", serve = true }] }

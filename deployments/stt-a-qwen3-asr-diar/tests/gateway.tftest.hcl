@@ -43,14 +43,14 @@ run "gateway_requires_api_key" {
   }
   assert {
     condition = toset(keys(module.model.openapi.paths)) == toset(flatten([for prefix in concat([""], [for p in module.model.serving_platforms : "/${p}"]) : [
-      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads"] : "${prefix}${p}"
+      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads", "/health"] : "${prefix}${p}"
     ]]))
-    error_message = "the gateway exposes the interactions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml (/health stays private)"
+    error_message = "the gateway exposes the interactions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml, plus the wake-up route GET /health"
   }
   assert {
     condition = alltrue(flatten([for path, ops in module.model.openapi.paths : [
       for op in values(ops) : op["x-google-backend"].address == module.stt_api.url && op["x-google-backend"].path_translation == "APPEND_PATH_TO_ADDRESS"
-    ] if !endswith(path, "/v1beta/interactions")]))
+    ] if !endswith(path, "/v1beta/interactions") && !endswith(path, "/health")]))
     error_message = "every operation of the STT API service paths must carry its own backend (API Gateway ignores it on a path)"
   }
   assert {
@@ -58,6 +58,10 @@ run "gateway_requires_api_key" {
       for op in values(module.model.openapi.paths[path]) : op["x-google-backend"].address == module.model.proxy_url && op["x-google-backend"].deadline == 300
     ]]))
     error_message = "transcription calls go to the CORS proxy with the 300 s deadline"
+  }
+  assert {
+    condition     = module.model.openapi.paths["/modal/health"].get["x-google-backend"].address == module.model.proxy_url
+    error_message = "the wake-up route starts the GPU engine through the CORS proxy, not the STT API service"
   }
   assert {
     condition = alltrue([for prefix in ["", "/modal"] : (

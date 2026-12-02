@@ -49,7 +49,7 @@ export default function Stt({ model }: { model: ModelConfig }) {
   const [refLang, setRefLang] = useState("");
   const [ticked, setTicked] = useState<string[]>([]);
   const models = sttModels(model.features);
-  const [newRun, setNewRun] = useState<NewRun>(NEW_RUN);
+  const [newRun, setNewRun] = useState<NewRun>({ ...NEW_RUN, model: models[0]?.id ?? NEW_RUN.model }); // 1 page per model: STT-B has only stt-b
   const [lib, setLib] = useState<LibSpeaker[]>([]);
   const [sampleTurn, setSampleTurn] = useState<SampleTurn & { version: string }>(); // the open "Save as speaker sample" box
   const [playingSample, setPlayingSample] = useState<string>();

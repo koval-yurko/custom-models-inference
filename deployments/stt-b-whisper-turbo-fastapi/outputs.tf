@@ -64,4 +64,23 @@ output "proxy_url" {
   value       = module.model.proxy_url
 }
 
-# No output "ui": STT-B has no own tab. The STT-A tab runs it (model choice "stt-b").
+# The test UI reads this output (scripts/ui-deploy.py -> models.json). Schema: .claude/skills/model-ui/SKILL.md.
+# The same STT panel as STT-A. The files paths of this gateway go to the STT-A files service (main.tf), so both tabs
+# show the same files; each run of this tab uses STT-B, and Wake up starts STT-B.
+output "ui" {
+  description = "Tab of this model in the test UI."
+  value = {
+    id       = module.model.gateway_id
+    title    = "STT-B Whisper turbo + speakers"
+    type     = "stt"
+    base_url = module.model.ui_platforms[0].base_url # the default platform (the first in local.platforms)
+    model    = "whisper-large-v3-turbo"
+    features = {
+      max_mb = 20        # larger files go through /v1beta/uploads
+      wake   = "/health" # the wake-up route (model option wake = true): it starts the STT-B GPU engine
+      models = [{ id = "stt-b", label = "STT-B Whisper turbo" }]
+    }
+    platforms = module.model.ui_platforms
+    status    = module.model.ui_status
+  }
+}

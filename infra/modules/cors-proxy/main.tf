@@ -4,11 +4,11 @@
 # segment picks the target; other paths go to default_platform. The gateway SA may call it. The proxy SA may call
 # Vertex AI (only when a target uses auth = google) and reads the provider keys of secret_env.
 locals {
-  env = {
+  env = merge({
     TARGETS = jsonencode(var.targets)
     DEFAULT = var.default_platform
     TIMEOUT = trimsuffix(var.timeout, "s")
-  }
+  }, var.wake_path != "" ? { WAKE = var.wake_path } : {}) # cors_proxy.py turns a GET on WAKE into POST {} for Vertex AI
 }
 
 module "service" {

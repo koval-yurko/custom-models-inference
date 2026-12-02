@@ -30,7 +30,7 @@ Read-only `gcloud` calls. It checks the anti-goals of the specs on the real proj
 - Cloud Run (`GCP_REGION`): every service has min instances `0` and no `allUsers` or `allAuthenticatedUsers` member.
 - Vertex AI: every deployed model has min replicas `0`. An endpoint with no deployed model is a WARN (run `scripts/vertex.py deploy`).
 - API Gateway: every gateway is `ACTIVE`.
-- Test UI: every tab in the deployed `models.json` (UI bucket) points to a live gateway. A gateway with no tab is a WARN. Fix a stale URL with `./scripts/ui-deploy.py --config-only`.
+- Test UI: every tab in the deployed `models.json` (UI bucket) points to a live gateway (the host of `base_url`; a platform path such as `/modal` is ignored). A gateway with no tab is a WARN. Fix a stale URL with `./scripts/ui-deploy.py --config-only`.
 
 `--plan` also runs `terraform plan -detailed-exitcode -lock=false` in `infra/core` and every deployment. It runs on HCP, so it is slow. Each root must print `No changes`. A FAIL shows the plan summary. Run `terraform plan` in that root to see the resource, then tell the user. Do not apply.
 
@@ -39,7 +39,7 @@ Read-only `gcloud` calls. It checks the anti-goals of the specs on the real proj
 The fast path. It uses plain HTTP, as `curl` does, with no API key, so no model runs:
 
 - The UI page (`index.html`, title `Model tests`) and `models.json` load. `models.json` has `Cache-Control: no-cache`.
-- For each tab and each route of its type (`llm`: `POST /v1/chat/completions`; `tts`: `POST /v1/audio/speech`, `GET /v1/audio/voices`):
+- For each tab, on each of its platforms (`platforms` in `models.json`), and each route of its type (`llm`: `POST /v1/chat/completions`; `tts`: `POST /v1/audio/speech`, and `GET /v1/audio/voices` only with `features.voices`; `stt`: `GET /v1beta/files`, `POST /v1beta/files/x/transcribe`), plus the wake route (`features.wake`):
   - a call with no key gets `401` or `403` from the gateway (the backend is not reached);
   - the CORS preflight (`OPTIONS` with `Origin: https://storage.googleapis.com`) gets `2xx`, `Access-Control-Allow-Origin` `*` and `x-api-key` in `Access-Control-Allow-Headers`.
 

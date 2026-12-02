@@ -10,7 +10,7 @@ The TTS tab turns text into speech. The user picks a voice, speed and format, th
 - `tts-long-text` fills about 3 minutes of text with one click.
 - `tts-curl` shows the request as curl with `$KEY`.
 - `tts-clone` (tab `TTS-B mock (clone)`, `features.clone`): no voice list. The user picks a voice clip (`Voice to clone`) and types its transcript (`What the clip says`). The body has `ref_audio` (a data URL) and `ref_text` instead of `voice`. `Generate` stays disabled until a clip is picked.
-- `tts-wake` (tab `TTS-B mock (clone)`, `features.wake`): the `Wake up` button calls `GET /modal/health`. The tab never calls it on open. Status: `Not checked...`, then the waiting line, then `Awake: HTTP 200 after <n> s, at <time>...`, or `Wake-up failed: ...`.
+- `tts-wake` (tab `TTS-B mock (clone)`, `features.wake`): the shared `Wake up` control (every tab with `features.wake`, see `model-tabs.md`) calls `GET /modal/health`. The tab never calls it on open. Status: `Not checked. A cold start on Modal takes...`, then the waiting line, then `Awake: it answered after <n> s, at <time>...`, or `Wake-up failed: ...`.
 
 ## How to get to it (user POV)
 
@@ -46,7 +46,7 @@ The labels wrap their fields, so the accessible name of a field includes its con
 ## TTS-B tab (clone and wake)
 
 - **Open the tab.** `browser_new_tab` with `<ui_url>#/tts-b-mock`. The heading reads `TTS-B mock (clone) tts · Qwen/Qwen3-TTS-12Hz-1.7B-Base · Modal · <mock_url>/modal`. The status reads `Not checked.` and `mock.log` has no `/health` line.
-- **Wake (cold).** Click `Wake up`. `browser_wait` for `Waiting for`, then for `Awake: HTTP 200` (the mock waits `MOCK_WAKE_MS`, default 5000 ms, at the first call). `mock.log` has `GET /modal/health` and `mock cold start: wake 5000 ms`.
-- **Wake (warm).** Click `Wake up` again. The status reads `Awake: HTTP 200 after 0.0 s`.
+- **Wake (cold).** Click `Wake up`. `browser_wait` for `Waiting for`, then for `Awake: it answered` (the mock waits `MOCK_WAKE_MS`, default 5000 ms, at the first call per platform prefix). `mock.log` has `GET /modal/health` and `mock cold start: wake modal 5000 ms`.
+- **Wake (warm).** Click `Wake up` again. The status reads `Awake: it answered after 0.0 s`.
 - **Clone.** The file input `Voice to clone (a clip of 5 to 10 s)` is a textbox in the snapshot. Make a clip with `say -o <run_dir>/evidence/ref.wav --data-format=LEI16@24000 "Hello, my name is Sam."` (`browser_upload` takes only workspace files), upload it, and `browser_type` the text into `What the clip says`. Click `Generate`, then `browser_wait` for `Download wav`.
 - **Clone stream.** Click `Stream and play at once (PCM)`, then `Generate`. The mock log cuts bodies above 2000 characters, so read the fields in the curl text: `browser_evaluate` with `() => document.querySelector('main > div:not([hidden]) .curl pre').textContent`. It has `"ref_audio":"<data URL of ref.wav>"`, `"ref_text"`, `"response_format":"pcm"`, `"stream":true` and `"stream_format":"audio"`.

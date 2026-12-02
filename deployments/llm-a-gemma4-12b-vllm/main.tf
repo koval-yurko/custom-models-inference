@@ -35,8 +35,10 @@ locals {
   deploy    = yamldecode(file("${path.module}/deploy.yaml"))
   platforms = [for p in local.deploy.platforms : p.id]
   cfg       = { for p in local.deploy.platforms : p.id => p }
-  # Filled by the weights-copy job (TARGET_DIR).
+  # Filled by the weights-copy job (TARGET_DIR) for Vertex AI. On Modal: the Volume path /models/<model_dir>/model
+  # (filled from Hugging Face by scripts/platforms/modal.py).
   model_dir = "gemma-4-12b-it-qat-w4a16"
+  hf_repo   = "google/gemma-4-12B-it-qat-w4a16-ct"
 }
 
 module "model" {
@@ -48,6 +50,8 @@ module "model" {
   name           = "llm-a-gemma4-12b-vllm" # base name on every platform (Vertex AI name, Runpod template and endpoint)
   gateway_id     = "llm-a-gemma4"          # the API in infra/core/gateways.tf
   platforms      = local.platforms
+  # GET /health on the gateway: the wake-up call of the UI (Modal and Runpod get the GET; for Vertex AI the proxy sends POST {}).
+  wake = true
 
   spec = {
     # Stock image, flags only. On Vertex AI it comes through the infra/core Docker Hub proxy.
@@ -67,10 +71,27 @@ module "model" {
     max_replicas = 1
     idle_seconds = 300
     # revision: the Hugging Face commit. Runpod downloads exactly this one; Vertex AI reads the copy in gcs_dir.
-    weights = { hf_repo = "google/gemma-4-12B-it-qat-w4a16-ct", revision = "1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee", gcs_dir = local.model_dir }
+    weights = { hf_repo = local.hf_repo, revision = "1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee", gcs_dir = local.model_dir }
   }
 
   platform_options = {
+    # Modal (infra/modules/platform-modal): scripts/deploy.py runs scripts/platforms/modal.py after apply. Modal takes
+    # only own images, so it gets image/ (a thin copy of the stock vLLM image); Vertex AI and Runpod keep the stock image.
+    modal = {
+      serve     = try(local.cfg.modal.serve, true)
+      workspace = var.modal_workspace
+      image     = "llm-a-gemma4-12b-vllm:${var.image_tag}"
+      # The same flags as spec.args. No --kv-cache-dtype=fp8: the A10 (Ampere) has no native FP8.
+      command = [
+        "vllm", "serve", "/models/${local.model_dir}/model", "--served-model-name=gemma-4-12b", "--max-model-len=32768",
+        "--host=0.0.0.0", "--port=8080",
+      ]
+      volume = "llm-a-weights"
+      # L4 first ($0.80/h), then A10 or A10G ($1.10/h), as STT-A and TTS-B.
+      gpus     = ["L4", "A10"]
+      hf_repos = { model = local.hf_repo }
+      # No Slack message on Modal: the stock vLLM server does not post to Slack (as TTS-B).
+    }
     vertex = {
       serve                 = try(local.cfg.vertex.serve, true)
       machine_type          = "g2-standard-12"

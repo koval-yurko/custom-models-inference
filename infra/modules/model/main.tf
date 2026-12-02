@@ -60,6 +60,7 @@ module "cors_proxy" {
   timeout                       = "${max([for t in values(local.targets) : t.deadline]...)}s"
   gateway_service_account_email = module.gateway.service_account_email
   extra_invokers                = var.proxy_invokers
+  wake_path                     = var.wake ? var.spec.health_route : ""
 }
 
 module "gateway" {
@@ -74,6 +75,7 @@ module "gateway" {
   deadlines   = { for p, t in local.targets : p => t.deadline }
   # wake: GET <health_route> (and /<platform><health_route>) through the proxy. Warm: it answers at once. Cold: the
   # platform starts a container first (Modal holds the request; the proxy follows its 303 and answers 429 after COLD_WAIT).
+  # Vertex AI routes no GET: the proxy sends POST {} instead and answers 429 (starting) or 200 (wake_path).
   extra_paths = merge(var.extra_paths, var.wake ? {
     (var.spec.health_route) = { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 300 }
   } : {})

@@ -12,7 +12,8 @@ mock_provider "runpod" {
 }
 
 variables {
-  project_id = "p"
+  project_id      = "p"
+  modal_workspace = "ws"
 }
 
 run "gateway_requires_api_key" {
@@ -40,11 +41,11 @@ run "gateway_requires_api_key" {
     error_message = "every path needs an OPTIONS operation without the API key, for the browser CORS preflight"
   }
   assert {
-    condition     = keys(module.model.openapi.paths) == ["/runpod/v1/chat/completions", "/v1/chat/completions", "/vertex/v1/chat/completions"]
-    error_message = "the gateway must expose only the chat route: the old path, the vertex path and the runpod path"
+    condition     = keys(module.model.openapi.paths) == ["/health", "/modal/health", "/modal/v1/chat/completions", "/runpod/health", "/runpod/v1/chat/completions", "/v1/chat/completions"]
+    error_message = "the gateway exposes the chat route and the wake route (GET /health): the old path and 1 path per serving platform (modal, runpod; vertex has serve: false)"
   }
   assert {
-    condition     = alltrue([for p in values(module.model.openapi.paths) : p.post["x-google-backend"].address == "https://proxy" && p.post["x-google-backend"].path_translation == "APPEND_PATH_TO_ADDRESS"])
+    condition     = alltrue([for p in values(module.model.openapi.paths) : try(p.post, p.get)["x-google-backend"].address == "https://proxy" && try(p.post, p.get)["x-google-backend"].path_translation == "APPEND_PATH_TO_ADDRESS"])
     error_message = "the gateway must call the CORS proxy (it adds the CORS headers) and pass the path (it picks the platform)"
   }
 }
@@ -76,19 +77,19 @@ run "outputs_for_scripts" {
     error_message = "gateway-streaming.py imports the gateway at this address"
   }
   assert {
-    condition     = output.platforms == tolist(["vertex", "runpod"])
-    error_message = "LLM-A runs on vertex (default) and runpod"
+    condition     = output.platforms == tolist(["modal", "runpod"]) && module.model.platforms == tolist(["modal", "vertex", "runpod"])
+    error_message = "LLM-A serves on modal (default) and runpod; vertex stays with serve: false"
   }
   assert {
     condition     = output.vertex.name == "llm-a-gemma4-12b-vllm" && output.gateway_id == "llm-a-gemma4"
     error_message = "the Vertex AI name and the gateway ID must stay"
   }
   assert {
-    condition     = output.ui.base_url == "${output.gateway_url}/vertex" && output.ui.id == "llm-a-gemma4"
+    condition     = output.ui.base_url == "${output.gateway_url}/modal" && output.ui.id == "llm-a-gemma4" && output.ui.features.wake == "/health"
     error_message = "the ui base_url is the default platform path"
   }
   assert {
-    condition     = length(output.ui.platforms) == 2 && output.ui.platforms[0].id == "vertex" && output.ui.platforms[1].id == "runpod" && !contains(keys(output.ui.features), "cold_start")
+    condition     = length(output.ui.platforms) == 2 && output.ui.platforms[0].id == "modal" && output.ui.platforms[1].id == "runpod" && !contains(keys(output.ui.features), "cold_start")
     error_message = "cold_start moves from features into each platform entry"
   }
 }
@@ -108,5 +109,27 @@ run "runpod_flags" {
   assert {
     condition     = strcontains(module.model.runpod_args, "--revision=1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee") && strcontains(module.model.runpod_args, "--model=google/gemma-4-12B-it-qat-w4a16-ct")
     error_message = "Runpod downloads the pinned Hugging Face commit"
+  }
+}
+
+run "modal_image_and_weights" {
+  command = apply
+
+  override_data {
+    target = data.google_monitoring_notification_channel.slack
+    values = { name = "projects/p/notificationChannels/1" }
+  }
+
+  assert {
+    condition     = output.modal.image == "us-central1-docker.pkg.dev/p/models/llm-a-gemma4-12b-vllm:0.1.0" && output.modal.hf_repos == { model = "google/gemma-4-12B-it-qat-w4a16-ct" }
+    error_message = "Modal gets the thin own image of image/ and the weights in the Volume folder model"
+  }
+  assert {
+    condition     = contains(output.modal.command, "/models/gemma-4-12b-it-qat-w4a16/model") && !contains(output.modal.command, "--kv-cache-dtype=fp8")
+    error_message = "vllm serve reads the Volume folder; no FP8 KV cache (the A10 has no FP8)"
+  }
+  assert {
+    condition     = strcontains(module.model.runpod_args, "--model=google/gemma-4-12B-it-qat-w4a16-ct")
+    error_message = "Runpod keeps the stock image and its Hugging Face download"
   }
 }

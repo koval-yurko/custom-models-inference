@@ -30,6 +30,30 @@ class Pick(unittest.TestCase):
         self.assertEqual(cp.upstream_url(T["runpod"], rest), "https://r/v1/x?a=1")
 
 
+class Wake(unittest.TestCase):
+    def test_get_on_wake_route_of_google_target(self):
+        self.assertTrue(cp.is_wake("GET", "google", "/health", "/health"))
+
+    def test_query_string_ignored(self):
+        self.assertTrue(cp.is_wake("GET", "google", "/health?x=1", "/health"))
+
+    def test_other_platforms_forward_the_get(self):
+        self.assertFalse(cp.is_wake("GET", "modal", "/health", "/health"))
+        self.assertFalse(cp.is_wake("GET", "runpod", "/health", "/health"))
+
+    def test_post_or_other_path_or_no_wake_is_not_a_wake(self):
+        self.assertFalse(cp.is_wake("POST", "google", "/health", "/health"))
+        self.assertFalse(cp.is_wake("GET", "google", "/v1/chat/completions", "/health"))
+        self.assertFalse(cp.is_wake("GET", "google", "/health", ""))
+
+    def test_429_means_starting(self):
+        self.assertEqual(cp.wake_answer(429)[0], 429)
+
+    def test_any_other_answer_means_awake(self):
+        for code in (200, 400, 404, 405, 422, 500):
+            self.assertEqual(cp.wake_answer(code), (200, {"awake": True, "upstream_status": code}))
+
+
 class Upstream(unittest.TestCase):
     def test_fixed_url_ignores_rest(self):
         self.assertEqual(cp.upstream_url(T["vertex"], "/v1/chat/completions"), "https://v/x:rawPredict")
@@ -160,6 +184,43 @@ class Mapping(unittest.TestCase):
     def test_good_answer_streams_through(self):
         status, _, cors, body = self.call((200, [("Content-Type", "text/event-stream")], b"data: 1\n\ndata: 2\n\n"))
         self.assertEqual((status, cors, body), (200, "*", b"data: 1\n\ndata: 2\n\n"))
+
+
+class WakeHandler(unittest.TestCase):
+    """GET /vertex/health with WAKE=/health: the proxy sends POST {} to the fixed Vertex AI URL."""
+
+    def call(self, answer):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+        sent = []
+
+        class Rec(FakeUpstream):
+            def request(self, method, path, body=None, headers=None):
+                sent.append((method, path, body))
+
+        cp.TARGETS, cp.DEFAULT, cp.TIMEOUT, cp.COLD_WAIT, cp.WARM_SECONDS = T, "vertex", 5, 1, 300
+        Rec.answer = answer
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), cp.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(cp, "WAKE", "/health"), mock.patch.object(cp.http.client, "HTTPSConnection", Rec), \
+                    mock.patch.object(cp, "token", lambda: "tok"):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                c.request("GET", "/vertex/health")
+                r = c.getresponse()
+                return r.status, r.getheader("Retry-After"), r.getheader("Access-Control-Allow-Origin"), sent
+        finally:
+            srv.shutdown()
+
+    def test_cold_vertex_answers_429(self):
+        status, retry, cors, sent = self.call((429, [], b"Model is not yet ready for inference"))
+        self.assertEqual((status, retry, cors), (429, "30", "*"))
+        self.assertEqual(sent, [("POST", "/x:rawPredict", b"{}")])
+
+    def test_warm_vertex_answers_200(self):
+        status, retry, cors, _ = self.call((400, [], b"bad request"))
+        self.assertEqual((status, retry, cors), (200, None, "*"))
 
 
 class Redirect(unittest.TestCase):

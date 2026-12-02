@@ -32,9 +32,10 @@ function gemini(j, run = 0) {
 // then answers 504 without CORS headers (like the API Gateway time limit; the browser sees a network error), the next call waits MOCK_COLD_MS and answers.
 const DROP_MS = Number(process.env.MOCK_DROP_MS ?? 0), COLD_MS = Number(process.env.MOCK_COLD_MS ?? 0);
 const coldCalls = new Map(); // platform -> chat calls so far
-// The wake-up route (GET /health, TTS-B): the first call waits MOCK_WAKE_MS (a cold start), the next ones answer at once.
+// The wake-up route (GET /health of every model): the first call per platform prefix waits MOCK_WAKE_MS (a cold start),
+// the next ones answer at once.
 const WAKE_MS = Number(process.env.MOCK_WAKE_MS ?? 5000);
-let awake = false;
+const awake = new Set(); // platform prefixes ("" = no prefix) that had their cold start
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
 http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(200, cors); return res.end(); }
@@ -79,7 +80,8 @@ http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ voices: [{ id: "af_heart", name: "af_heart" }, { id: "am_adam", name: "am_adam" }] }));
   }
   if (req.url === "/health") {
-    if (!awake) { console.log(new Date().toISOString(), "mock cold start: wake", WAKE_MS, "ms"); await new Promise(r => setTimeout(r, WAKE_MS)); awake = true; }
+    const where = rawUrl.match(/^\/(vertex|runpod|modal)\//)?.[1] ?? "";
+    if (!awake.has(where)) { console.log(new Date().toISOString(), "mock cold start: wake", where || "-", WAKE_MS, "ms"); await new Promise(r => setTimeout(r, WAKE_MS)); awake.add(where); }
     res.writeHead(200, cors); return res.end();
   }
   if (req.url === "/v1/audio/speech") {

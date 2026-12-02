@@ -50,6 +50,8 @@ module "model" {
   name           = "llm-b-qwen35-9b-fastapi" # base name on every platform (the current Vertex AI name: keeps the endpoint)
   gateway_id     = "llm-b-qwen35-fastapi"    # the API in infra/core/gateways.tf
   platforms      = local.platforms
+  # GET /health on the gateway: the wake-up call of the UI (Modal and Runpod get the GET; for Vertex AI the proxy sends POST {}).
+  wake = true
 
   spec = {
     # Own image, built by image/cloudbuild.yaml into the infra/core models repo.
@@ -71,6 +73,25 @@ module "model" {
   }
 
   platform_options = {
+    # Modal (infra/modules/platform-modal): scripts/deploy.py runs scripts/platforms/modal.py after apply.
+    modal = {
+      serve     = try(local.cfg.modal.serve, true)
+      workspace = var.modal_workspace
+      command   = ["python3", "/app/app.py"] # the image ENTRYPOINT (Modal does not run it)
+      workdir   = "/app"
+      volume    = "llm-b-weights"
+      # L4 first ($0.80/h), then A10 or A10G ($1.10/h), as STT-A and TTS-B.
+      gpus = ["L4", "A10"]
+      # Volume folder -> Hugging Face repo: the same repo as the weights-copy run in README.md.
+      hf_repos = { model = "RedHatAI/Qwen3.5-9B-FP8-dynamic" }
+      env = {
+        MODEL = "/models/${local.model_dir}/model" # the hf_repos folder
+        # The A10 (Ampere) has no native FP8: the KV cache stays in the model dtype, as on Runpod.
+        KV_CACHE_DTYPE = "auto"
+        # app.py posts "ready" and "scaled to 0" itself (SLACK_BOT_TOKEN and SLACK_CHANNEL: a Modal secret from .env).
+        SLACK_TITLE = "LLM-B Qwen3.5 9B on Modal"
+      }
+    }
     vertex = {
       serve                 = try(local.cfg.vertex.serve, true)
       machine_type          = "g2-standard-8"

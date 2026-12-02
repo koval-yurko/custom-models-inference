@@ -6,8 +6,14 @@
 #   gives it no endpoint route: the proxy and the gateway leave it out, and on Runpod no endpoint exists.
 #   To remove a platform and all its resources (also the weights on its volume), delete its entry.
 platforms:
-  - id: vertex
+  # Modal first (user decision 2026-12-01): Modal had GPU capacity when Vertex AI waited 20 to 42 min for an L4.
+  - id: modal
     serve: true
+
+  - id: vertex
+    # false since 2026-12-01: the endpoint stays, but no model is deployed. To serve again: set true, apply, then
+    # ./scripts/deploy.py deploy deployments/llm-b-qwen35-9b-fastapi --platform vertex (README, "Deploy").
+    serve: false
 
   - id: runpod
     # Runpod refuses to create an endpoint when the balance is below $0.01 (check with ./scripts/preflight.py).

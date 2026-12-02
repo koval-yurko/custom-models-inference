@@ -33,7 +33,7 @@ export default function Transcript({ v, time, active, playingTurn, follow, editN
   return (
     <div className="transcript">
       <p className="muted">
-        {vtime(v.id)} · image {v.image_tag} · {v.label || "no label"}
+        {vtime(v.id)} · image {v.setup?.image_tag || v.image_tag} · {v.label || "no label"}
       </p>
       {labels.length > 0 &&
         (editNames ? (

@@ -45,7 +45,7 @@ export async function call(
   path: string,
   init: RequestInit & { signal?: AbortSignal },
   onRetry?: (attempt: number, reason: RetryReason) => void,
-  opts: { retryTimeouts?: boolean } = {},
+  opts: { retryTimeouts?: boolean; maxWaitMs?: number } = {},
 ): Promise<Response> {
   const begin = Date.now();
   for (let attempt = 0; ; attempt++) {
@@ -59,7 +59,7 @@ export async function call(
       failure = e;
     }
     const plan = retryPlan(res?.status, Date.now() - sent, model.features.cold_start, !!opts.retryTimeouts);
-    if (!plan || Date.now() - begin + plan.waitMs > MAX_WAIT_MS) {
+    if (!plan || Date.now() - begin + plan.waitMs > (opts.maxWaitMs ?? MAX_WAIT_MS)) {
       if (res) return res;
       // The browser hides the reason. The gateway rejects a wrong key (HTTP 400/401) without CORS headers,
       // so a wrong key looks the same as a CORS or network failure.

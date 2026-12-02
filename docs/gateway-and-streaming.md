@@ -57,7 +57,7 @@ A deployment on the `model` module (LLM-A) can run on several platforms. Its gat
 | `/vertex/v1/chat/completions` | The `vertex` target. The CORS proxy removes `/vertex` |
 | `/v1/chat/completions` (old path) | The default platform: the first one in `local.platforms` |
 
-With `wake = true` on the `model` module (TTS-B), the gateway also has `GET <health_route>` and `GET /<platform><health_route>`. It is a wake-up call: a warm container answers at once, and a cold platform starts a container first. The UI calls it only on a click.
+With `wake = true` on the `model` module (LLM-A, LLM-B, STT-A, TTS-B), the gateway also has `GET <health_route>` and `GET /<platform><health_route>`. Vertex AI routes no GET, so for a Vertex AI target the proxy sends `POST {}` instead: any POST at 0 replicas starts the scale-up. It answers `429` while Vertex AI starts a replica and `200` when a replica answers (tested 2026-12-01). It is a wake-up call: a warm container answers at once, and a cold platform starts a container first. The UI calls it only on a click.
 
 The gateway sends the full path to the CORS proxy (`APPEND_PATH_TO_ADDRESS`). The proxy picks the target by the first path segment. Details: `infra/README.md`, sections "Module: gateway" and "CORS proxy".
 

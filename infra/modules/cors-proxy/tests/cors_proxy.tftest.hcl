@@ -83,3 +83,25 @@ run "extra_invokers_may_call" {
     error_message = "an extra invoker gets roles/run.invoker on the proxy"
   }
 }
+
+run "no_wake_env_by_default" {
+  command = apply
+
+  assert {
+    condition     = !contains(keys(output.env), "WAKE")
+    error_message = "without wake_path the proxy env has no WAKE (no new revision for proxies without a wake route)"
+  }
+}
+
+run "wake_path_sets_env" {
+  command = apply
+
+  variables {
+    wake_path = "/health"
+  }
+
+  assert {
+    condition     = output.env.WAKE == "/health"
+    error_message = "wake_path goes to the proxy env WAKE"
+  }
+}

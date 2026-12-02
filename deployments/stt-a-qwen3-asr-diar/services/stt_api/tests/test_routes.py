@@ -76,6 +76,13 @@ class RoutesTest(unittest.TestCase):
         self.assertTrue(uri.startswith(f"https://storage.googleapis.com/B/files/{FID}/audio?"), uri)
         self.assertIn("X-Goog-Signature=", uri)
 
+    def test_version_image_tag_from_the_answer(self):
+        # STT-B answers with its own image in setup; the version keeps that tag, not IMAGE_TAG (the STT-A image).
+        store, gpu = FakeStore(), FakeGpu(body={**GEMINI, "setup": {"asr": "whisper", "image_tag": "0.9.9"}})
+        stored_file(store)
+        code, v = call("POST", f"/v1beta/files/{FID}/transcribe", {"diarization": True}, store, gpu)
+        self.assertEqual((code, v["image_tag"], v["setup"]["image_tag"]), (201, "0.9.9", "0.9.9"))
+
     def test_platform_prefix(self):
         store, gpu = FakeStore(), FakeGpu()
         stored_file(store, versions=[V1])

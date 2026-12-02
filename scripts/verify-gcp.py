@@ -14,11 +14,12 @@ Run from anywhere:  ./scripts/verify-gcp.py state [--plan] | smoke | call --tts 
           The key comes from `terraform output` in infra/core and is never printed.
 Loads the repo .env itself. Every run writes its report to .verify/gcp/<run-id>/report.txt. Exit 1 on a FAIL.
 """
-import json, os, pathlib, subprocess, sys, time, urllib.error, urllib.request
+import json, os, pathlib, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ORIGIN = "https://storage.googleapis.com"  # the origin of the test UI
-ROUTES = {"llm": [("POST", "/v1/chat/completions")], "tts": [("POST", "/v1/audio/speech"), ("GET", "/v1/audio/voices")]}
+ROUTES = {"llm": [("POST", "/v1/chat/completions")], "tts": [("POST", "/v1/audio/speech"), ("GET", "/v1/audio/voices")],
+          "stt": [("GET", "/v1beta/files"), ("POST", "/v1beta/files/x/transcribe")]}
 results, lines = [], []
 
 
@@ -75,6 +76,21 @@ def ui_base():
     return f"{ORIGIN}/{os.environ['GCP_PROJECT_ID']}-ui"
 
 
+def host(url):
+    """The gateway host of a tab URL. A tab on infra/modules/model has a platform path (<gateway>/modal)."""
+    return urllib.parse.urlsplit(url).netloc
+
+
+def targets(m):
+    """(label, base_url) of every platform of a tab (or the tab itself), and its routes: the type routes and the wake route."""
+    f = m.get("features", {})
+    # The voices route exists only with features.voices (TTS-B clones voices: it has none).
+    routes = [r for r in ROUTES.get(m["type"], []) if r[1] != "/v1/audio/voices" or f.get("voices")]
+    routes += [("GET", f["wake"])] if f.get("wake") else []
+    bases = [(f"{m['id']}@{p['id']}", p["base_url"]) for p in m.get("platforms", [])] or [(m["id"], m["base_url"])]
+    return bases, routes
+
+
 def deployed_models():
     code, _, body, _ = http("GET", f"{ui_base()}/models.json")
     if code != 200:
@@ -107,10 +123,10 @@ def state(plan):
     out("Test UI config (models.json in the UI bucket)")
     models = deployed_models()
     for m in models:
-        host = m["base_url"].split("://", 1)[-1].rstrip("/")
-        report("ok" if host in hosts else "FAIL", f"tab {m['id']} -> {host}", "" if host in hosts else "no live gateway: run scripts/ui-deploy.py --config-only")
-    for host, name in hosts.items():
-        if host not in {m["base_url"].split("://", 1)[-1].rstrip("/") for m in models}:
+        h = host(m["base_url"])
+        report("ok" if h in hosts else "FAIL", f"tab {m['id']} -> {h}", "" if h in hosts else "no live gateway: run scripts/ui-deploy.py --config-only")
+    for h, name in hosts.items():
+        if h not in {host(m["base_url"]) for m in models}:
             report("WARN", f"gateway {name} has no tab", "add a `ui` output, see the model-ui skill")
     if plan:
         out("Terraform drift (remote plan on HCP, read-only)")
@@ -130,10 +146,11 @@ def smoke():
     cc = hdr.get("Cache-Control", "") if hdr else ""
     report("ok" if code == 200 and "no-cache" in cc else "FAIL", "models.json loads with no-cache", f"HTTP {code}, Cache-Control '{cc}', {sec:.2f} s")
     for m in deployed_models():
-        for method, path in ROUTES.get(m["type"], []):
-            url = m["base_url"] + path
+        bases, routes = targets(m)
+        for (label, base), (method, path) in [(b, r) for b in bases for r in routes]:
+            url = base + path
             code, _, _, sec = http(method, url, {"Content-Type": "application/json"}, b"{}" if method == "POST" else None)
-            report("ok" if code in (401, 403) else "FAIL", f"{m['id']} {method} {path} with no key is rejected", f"HTTP {code}, {sec:.2f} s")
+            report("ok" if code in (401, 403) else "FAIL", f"{label} {method} {path} with no key is rejected", f"HTTP {code}, {sec:.2f} s")
             code, hdr, _, sec = http("OPTIONS", url, {"Origin": ORIGIN, "Access-Control-Request-Method": method,
                                                       "Access-Control-Request-Headers": "content-type,x-api-key"}, timeout=300)
             acao = hdr.get("Access-Control-Allow-Origin", "") if hdr else ""
@@ -141,7 +158,7 @@ def smoke():
             ok = 200 <= code < 300 and acao in ("*", ORIGIN) and ("x-api-key" in acah or "*" in acah)
             # 300 s = the gateway deadline (gateway.tf), which includes the cold start of the backend.
             level = "FAIL" if not ok else "WARN" if sec > 30 else "ok"
-            report(level, f"{m['id']} OPTIONS {path} (CORS preflight)", f"HTTP {code}, allow-origin '{acao}', allow-headers '{acah}', {sec:.2f} s"
+            report(level, f"{label} OPTIONS {path} (CORS preflight)", f"HTTP {code}, allow-origin '{acao}', allow-headers '{acah}', {sec:.2f} s"
                    + (" (slow: cold start of the backend; the browser waits too)" if level == "WARN" else ""))
 
 

@@ -68,3 +68,9 @@ variable "image" {
   description = "Stock image that runs cors_proxy.py (standard library only). Use the dockerhub proxy repo of infra/core."
   type        = string
 }
+
+variable "wake_path" {
+  description = "The health route of the model when the gateway has a wake-up route, else \"\". A GET on it to a Vertex AI target (auth google) becomes POST {}: Vertex AI routes no GET, and any POST at 0 replicas starts the scale-up."
+  type        = string
+  default     = ""
+}

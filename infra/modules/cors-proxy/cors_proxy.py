@@ -8,6 +8,9 @@
 # cold start. So a non-google target that sends no answer headers in COLD_WAIT seconds also gets 429 (wait_answer).
 # Modal stops a web request after 150 s with a 303 to a result URL (a cold start takes about 160 s): the proxy follows
 # it with a GET (redirect), and the time of all hops counts against COLD_WAIT.
+# WAKE (optional): the health route of the model. A GET on it is a wake-up call of the UI. Vertex AI routes no GET, but
+# any POST at 0 replicas starts the scale-up (it answers 429 at once), so for a google target the proxy sends POST {}
+# instead and answers 429 (starting) or 200 (a replica answered). Tested 2026-12-01: target_replicas went 0 -> 1.
 import http.client, json, os, sys, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urljoin, urlsplit
@@ -22,6 +25,7 @@ META = "http://metadata.google.internal/computeMetadata/v1/instance/service-acco
 _tok = {"value": "", "exp": 0.0}
 KEYS = {"runpod": "RUNPOD_API_KEY", "modal": "MODAL_API_KEY"}  # auth -> env var (a Secret Manager secret)
 MAX_HOPS = 10  # Modal allows 20 redirects; 10 x 150 s is far above COLD_WAIT
+WAKE = os.environ.get("WAKE", "")  # the health route of the model, or "" (no wake route)
 _ok = {}  # platform id -> time of its last answer below 500 (in this instance)
 
 
@@ -90,6 +94,19 @@ def wait_answer(pid, last_ok, now, cold_wait, warm_seconds):
     return 429, f"proxy: {pid} is starting, retry in 30 s"
 
 
+def is_wake(method, auth, rest, wake):
+    """True: a GET on the WAKE route for a google target. The proxy answers it with wake_answer, not a GET upstream."""
+    return bool(wake) and method == "GET" and auth == "google" and rest.partition("?")[0] == wake
+
+
+def wake_answer(status):
+    """(status, body) of a Vertex AI wake: 429 means the scale-up runs (the UI retries), any other code means a
+    replica answered (the junk body {} gets a 4xx from the server, which is fine)."""
+    if status == 429:
+        return 429, {"error": "proxy: Vertex AI is starting a replica, retry in 30 s"}
+    return 200, {"awake": True, "upstream_status": status}
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -117,6 +134,8 @@ class H(BaseHTTPRequestHandler):
         try:
             pid, rest = pick(self.path, TARGETS, DEFAULT)
             t = TARGETS[pid]
+            if is_wake(method, t["auth"], rest, WAKE):
+                return self.wake(t, rest)
             url = upstream_url(t, rest)
             u = urlsplit(url)
             headers = upstream_headers(method, auth_header(t["auth"], os.environ, token))
@@ -165,6 +184,19 @@ class H(BaseHTTPRequestHandler):
             return self.reply(r.status, keep, [body] if body else [])
         self.reply(r.status, keep, iter(lambda: r.read1(8192), b""))  # stream good answers (SSE)
         conn.close()
+
+    def wake(self, t, rest):
+        u = urlsplit(upstream_url(t, rest))
+        conn = http.client.HTTPSConnection(u.netloc, timeout=60)
+        try:
+            conn.request("POST", path_of(u), b"{}", upstream_headers("POST", auth_header(t["auth"], os.environ, token)))
+            r = conn.getresponse()
+            r.read()
+        finally:
+            conn.close()
+        code, body = wake_answer(r.status)
+        print(f"wake: upstream {r.status} -> {code}", file=sys.stderr)
+        self.reply(code, {"Content-Type": "application/json", **({"Retry-After": "30"} if code == 429 else {})}, [json.dumps(body).encode()])
 
     def do_GET(self):
         self.forward("GET")

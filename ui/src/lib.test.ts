@@ -126,6 +126,21 @@ describe("call (Vertex 429 retry)", () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(onRetry).not.toHaveBeenCalled();
   });
+
+  it("stops after 30 min of 429 by default, but maxWaitMs (the Wake up call: 60 min) waits longer", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response("", { status: 429 }))));
+    const short = call({ base_url: "https://gw", features: { cold_start: "retry-429" } } as never, "/x", {});
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    expect((await short).status).toBe(429);
+    const long = vi.fn().mockImplementation(() => Promise.resolve(new Response("", { status: 429 })));
+    vi.stubGlobal("fetch", long);
+    const p = call({ base_url: "https://gw", features: { cold_start: "retry-429" } } as never, "/x", {}, undefined, { maxWaitMs: 60 * 60_000 });
+    await vi.advanceTimersByTimeAsync(45 * 60_000);
+    expect(long.mock.calls.length).toBeGreaterThan(80); // still retrying every 30 s after 45 min
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    expect((await p).status).toBe(429);
+  });
 });
 
 describe("call (gateway timeout retry, opt-in)", () => {
@@ -552,8 +567,9 @@ describe("STT model choice (STT-B)", () => {
     expect(sttModels({ models: [...two, { id: 1 }] })).toEqual(two);
     expect(sttModels({})).toEqual([]);
   });
-  it("sends model and vad only with a model choice", () => {
+  it("sends model and vad only for a listed model", () => {
     expect(runBody(run, two)).toEqual({ diarization: true, speakers: false, model: "stt-b", vad: true });
+    expect(runBody(run, [two[1]])).toEqual({ diarization: true, speakers: false, model: "stt-b", vad: true }); // the STT-B page
     expect(runBody({ ...run, model: "stt-a" }, two)).toEqual({ diarization: true, speakers: false, model: "stt-a" });
     expect(runBody(run, [two[0]])).toEqual({ diarization: true, speakers: false });
     expect(runBody({ ...run, model: "stt-x", lang: "pl", label: "l" }, two)).toEqual({ language_codes: ["pl"], diarization: true, label: "l", speakers: false });

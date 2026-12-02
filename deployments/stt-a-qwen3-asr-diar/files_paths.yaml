@@ -1,0 +1,21 @@
+# The STT API service paths (stt_api.tf) on a gateway: path -> methods. Their own backend, not the CORS proxy.
+# Each also gets /<platform><path>. The STT-A gateway and the STT-B gateway (its own UI page) read this file.
+paths:
+  /v1beta/uploads: [post]
+  /v1beta/files: [get]
+  /v1beta/files/{id}: [get, delete]
+  /v1beta/files/{id}/transcribe: [post]
+  /v1beta/files/{id}/audio: [get]
+  /v1beta/files/{id}/reference: [get, put, delete]
+  /v1beta/files/{id}/versions/{version_id}: [get, delete]
+  /v1beta/files/{id}/versions/{version_id}/names: [put]
+  /v1beta/files/{id}/versions/{version_id}/score: [get]
+  /v1beta/scores: [get]
+  # The speaker library (stt_api/speakers.py).
+  /v1beta/speakers: [get, post]
+  /v1beta/speakers/{id}: [put, delete]
+  /v1beta/speakers/{id}/samples: [post]
+  /v1beta/speakers/{id}/samples/{sample_id}: [delete]
+  /v1beta/speakers/{id}/samples/{sample_id}/audio: [get]
+# transcribe waits for the GPU and scores reads every version, so they get 300 s; the other routes answer at once.
+long: ["/v1beta/files/{id}/transcribe", "/v1beta/scores"]

@@ -60,7 +60,11 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform modal
    ./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform vertex
    ```
-5. Connect STT-B to the STT-A files flow: set `models: [stt-b]` in `deployments/stt-a-qwen3-asr-diar/deploy.yaml`, then follow the STT-A README, "Update an existing deployment" (engine image `0.2.8`, STT API image `0.6.0`). Then `./scripts/ui-deploy.py`.
+5. Connect STT-B to the STT-A files flow: set `models: [stt-b]` in `deployments/stt-a-qwen3-asr-diar/deploy.yaml`, then follow the STT-A README, "Update an existing deployment" (engine image `0.2.8`, STT API image `0.6.1`). Apply STT-A before STT-B: the STT-B gateway routes the files paths to the STT-A STT API service. Then `./scripts/ui-deploy.py`.
+
+## UI page
+
+STT-B has its own tab "STT-B Whisper turbo + speakers" (`output "ui"`). It uses the same STT panel as STT-A. The files paths of the STT-B gateway (`deployments/stt-a-qwen3-asr-diar/files_paths.yaml`) go to the STT-A STT API service, so both tabs show the same files and the same speaker library. Each run on this tab uses `"model": "stt-b"`. The `Wake up` button calls `GET <gateway>/<platform>/health` and starts STT-B only. The STT-A tab runs only STT-A.
 
 ## Test
 
@@ -86,7 +90,7 @@ curl -sS -X POST "$GW/modal/predict" -H "x-api-key: $KEY" -H "Content-Type: appl
 
 Expected: `predictions[0].output_text`, and `word_info` annotations with `speaker` (`spk_1`, `spk_2`). A `429` means a cold start: retry after 30 s.
 
-The files flow: `POST $GWA/modal/v1beta/files/<file id>/transcribe` with `{"diarization": true, "model": "stt-b"}` (STT-A README, "Test").
+The files flow: `POST $GW/modal/v1beta/files/<file id>/transcribe` (or `$GWA`) with `{"diarization": true, "model": "stt-b"}` (STT-A README, "Test").
 
 ## Measurements
 

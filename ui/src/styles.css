@@ -214,3 +214,5 @@ button.chip.refed-spk { background: transparent; border: 1px solid; padding: 1px
 .state.parked { background: color-mix(in srgb, #3b7dd8 18%, transparent); color: #2a5fa8; }
 .state.off { background: color-mix(in srgb, currentColor 10%, transparent); opacity: .75; }
 @media (prefers-color-scheme: dark) { .state.serving { color: #6fdc8c; } .state.not-deployed { color: #f0c94a; } .state.parked { color: #8fb8f0; } }
+.wake { margin: 4px 0 12px; }
+.wake .row { align-items: center; }

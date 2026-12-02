@@ -1,11 +1,12 @@
-# LLM-A on Vertex AI and Runpod: Gemma 4 12B QAT (w4a16) on stock vLLM
+# LLM-A on Modal and Runpod: Gemma 4 12B QAT (w4a16) on stock vLLM
 
-First deployment of the module `infra/modules/model`. It has `local.platforms = ["vertex", "runpod"]` (see `infra/README.md`, section "Module: model (platforms)"). Design: `docs/specs/2026-11-22-multi-platform-design.md`.
+First deployment of the module `infra/modules/model`. `deploy.yaml` lists `modal` (the default since 2026-12-01, see [Move to Modal](#move-to-modal-2026-12-01)), `vertex` (`serve: false`) and `runpod` (see `infra/README.md`, section "Module: model (platforms)"). Design: `docs/specs/2026-11-22-multi-platform-design.md`.
 
 - Model `google/gemma-4-12B-it-qat-w4a16-ct`, served as `gemma-4-12b` by `vllm/vllm-openai:v0.33.0` (through the `dockerhub` proxy repo of `infra/core`).
 - Private Vertex AI endpoint in `us-central1`: `g2-standard-12`, 1 `NVIDIA_L4`. It scales to zero (max 1 replica). A replica costs about $1.34 per hour.
 - Weights: `gs://<project_id>-models/gemma-4-12b-it-qat-w4a16/`. Route: `/v1/chat/completions` through `:rawPredict`.
 - Runpod (since 2026-11-23): 1 load balancing endpoint `llm-a-gemma4-12b-vllm`, pool `AMPERE_24` (L4, A5000 or 3090), 0 to 1 worker, 300 s idle time. vLLM downloads the weights from Hugging Face at start (commit `1d2c2d7f`). Path: `/runpod/v1/chat/completions`.
+- Wake-up: `GET /health` (and `/<platform>/health`) on the gateway. The UI calls it only when the user clicks `Wake up`. Modal and Runpod get the GET. For Vertex AI the proxy sends `POST {}` instead, because Vertex AI routes no GET.
 - Public API Gateway `llm-a-gemma4` checks `x-api-key`. A request without a key never starts a replica. Behind it, the private Cloud Run service `llm-a-gemma4-proxy` (made by the module) forwards the POST to the platform (Vertex AI or Runpod) and adds CORS headers to every answer, also to the 429. It answers `OPTIONS` too.
 
 ## Deploy
@@ -39,6 +40,43 @@ Do `infra/core` first (see `infra/README.md`). Run the commands from the repo ro
 
 To change the image, the args or the machine: run `./scripts/deploy.py undeploy deployments/llm-a-gemma4-12b-vllm`, then `terraform apply`, then `./scripts/deploy.py deploy deployments/llm-a-gemma4-12b-vllm`.
 Do this once for a model deployed before 2026-11-20: it has container logs off, and the Slack alerts need them.
+
+## Move to Modal (2026-12-01)
+
+User decision 2026-12-01: LLM-A serves on Modal, because Modal had GPU capacity when Vertex AI waited 20 to 42 minutes for an L4. `deploy.yaml` lists `modal` first (the default platform), keeps `vertex` with `serve: false` (the endpoint stays, no model is deployed) and serves on Runpod again (`workers_max: 1`; parked since 2026-11-24). Applied and deployed on 2026-12-01: `modal: deployed`, `runpod: deployed`. Modal: L4 first, then A10 or A10G (Ampere: no FP8 KV cache, so the Modal command has no `--kv-cache-dtype=fp8`), 0 to 1 container, 300 s idle time, weights in the Modal Volume `llm-a-weights` (folder `model`, filled from Hugging Face by `scripts/platforms/modal.py`). No Slack message on Modal: the stock vLLM server does not post one (as TTS-B). The Volume fill takes the latest Hugging Face commit, not the pinned Runpod commit.
+
+Do [Modal setup (once)](../../infra/README.md#modal-setup-once) first. Run the commands from the repo root.
+
+1. Sync the HCP workspaces. `hcp-sync.py` finds the new variable `modal_workspace` in this folder and writes it (from `MODAL_PROFILE`).
+   ```sh
+   ./scripts/hcp-sync.py --dry-run
+   ./scripts/hcp-sync.py
+   ```
+2. Check the change.
+   ```sh
+   ./scripts/check.py deployments/llm-a-gemma4-12b-vllm
+   ```
+3. Build the Modal image (a thin copy of the stock vLLM image, see `image/Dockerfile`). Use the same tag as `image_tag` in `variables.tf`. Vertex AI and Runpod keep the stock image.
+   ```sh
+   gcloud builds submit deployments/llm-a-gemma4-12b-vllm/image \
+     --config=deployments/llm-a-gemma4-12b-vllm/image/cloudbuild.yaml \
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.0 --region=$GCP_REGION
+   ```
+4. Plan and apply. The plan makes a new API config (the `/modal/...` paths and the wake-up route `GET /health`), updates the gateway and the CORS proxy in place, and removes the Vertex AI target from the proxy. Stop if the plan replaces the gateway or destroys the Vertex AI endpoint.
+   ```sh
+   cd deployments/llm-a-gemma4-12b-vllm && terraform init && terraform plan && terraform apply && cd ../..
+   ```
+5. Deploy the Modal app. The script fills the Volume from Hugging Face (the first time only), then runs `modal deploy`. At the end it runs `ui-deploy.py --config-only`.
+   ```sh
+   ./scripts/deploy.py deploy deployments/llm-a-gemma4-12b-vllm
+   ./scripts/deploy.py status deployments/llm-a-gemma4-12b-vllm   # modal: deployed
+   ```
+6. Update the test UI. The tab gets the platforms Modal and Runpod, and the `Wake up` button.
+   ```sh
+   ./scripts/ui-deploy.py
+   ```
+
+To serve on Vertex AI again: set `serve: true` for `vertex` in `deploy.yaml`, apply, then run `./scripts/deploy.py deploy deployments/llm-a-gemma4-12b-vllm --platform vertex` (steps of [Deploy](#deploy)).
 
 ## Rename (2026-11-23)
 

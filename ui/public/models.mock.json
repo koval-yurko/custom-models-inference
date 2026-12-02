@@ -15,7 +15,8 @@
           "wav",
           "pcm"
         ],
-        "sample_rate": 24000
+        "sample_rate": 24000,
+        "wake": "/v1/audio/voices"
       }
     },
     {
@@ -55,7 +56,8 @@
       "model": "gemma-4-12b",
       "features": {
         "stream": true,
-        "max_tokens": 1024
+        "max_tokens": 1024,
+        "wake": "/health"
       },
       "platforms": [
         {
@@ -84,7 +86,8 @@
         "routes": [
           "/extract",
           "/generate"
-        ]
+        ],
+        "wake": "/health"
       }
     },
     {
@@ -95,10 +98,8 @@
       "model": "qwen3-asr-diar",
       "features": {
         "max_mb": 20,
-        "models": [
-          { "id": "stt-a", "label": "STT-A Qwen3-ASR" },
-          { "id": "stt-b", "label": "STT-B Whisper turbo" }
-        ]
+        "wake": "/health",
+        "models": [{ "id": "stt-a", "label": "STT-A Qwen3-ASR" }]
       },
       "platforms": [
         {
@@ -111,6 +112,32 @@
           "id": "runpod",
           "label": "Runpod",
           "base_url": "http://localhost:5181/runpod",
+          "cold_start": "retry-429"
+        }
+      ]
+    },
+    {
+      "id": "stt-b-mock",
+      "title": "STT-B mock",
+      "type": "stt",
+      "base_url": "http://localhost:5181/modal",
+      "model": "whisper-large-v3-turbo",
+      "features": {
+        "max_mb": 20,
+        "wake": "/health",
+        "models": [{ "id": "stt-b", "label": "STT-B Whisper turbo" }]
+      },
+      "platforms": [
+        {
+          "id": "modal",
+          "label": "Modal",
+          "base_url": "http://localhost:5181/modal",
+          "cold_start": "retry-429"
+        },
+        {
+          "id": "vertex",
+          "label": "Vertex AI",
+          "base_url": "http://localhost:5181/vertex",
           "cold_start": "retry-429"
         }
       ]
@@ -191,6 +218,23 @@
         },
         {
           "id": "runpod",
+          "state": "serving"
+        }
+      ]
+    },
+    {
+      "id": "stt-b-mock",
+      "title": "STT-B mock",
+      "type": "stt",
+      "version": "stt-b-mock:mock",
+      "tab": true,
+      "platforms": [
+        {
+          "id": "modal",
+          "state": "serving"
+        },
+        {
+          "id": "vertex",
           "state": "serving"
         }
       ]

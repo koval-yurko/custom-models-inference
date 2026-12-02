@@ -322,6 +322,10 @@ run "wake_route" {
     condition     = output.openapi.paths["/modal/health"].get["x-google-backend"].address == "https://proxy"
     error_message = "the wake route goes through the CORS proxy, so the proxy picks the platform and follows the Modal 303"
   }
+  assert {
+    condition     = module.cors_proxy.env.WAKE == "/health"
+    error_message = "the proxy knows the wake route, so it can send POST {} to a Vertex AI target"
+  }
 }
 
 run "no_wake_by_default" {
