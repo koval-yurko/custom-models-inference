@@ -69,6 +69,11 @@ module "model" {
       "--max-model-len=32768",
       "--host=0.0.0.0",
       "--port=8080",
+      # OpenAI tool calls: vLLM parses the native Gemma 4 <|tool_call> format. The checkpoint chat template has tools.
+      # The reasoning parser moves the <|channel>thought block out of content (it came back empty after a tool message).
+      "--enable-auto-tool-choice",
+      "--tool-call-parser=gemma4",
+      "--reasoning-parser=gemma4",
     ]
     port         = 8080
     health_route = "/health"
@@ -90,7 +95,8 @@ module "model" {
       # The same flags as spec.args. No --kv-cache-dtype=fp8: the A10 (Ampere) has no native FP8.
       command = [
         "vllm", "serve", "/models/${local.model_dir}/model", "--served-model-name=gemma-4-12b", "--max-model-len=32768",
-        "--host=0.0.0.0", "--port=8080",
+        "--host=0.0.0.0", "--port=8080", "--enable-auto-tool-choice", "--tool-call-parser=gemma4",
+        "--reasoning-parser=gemma4",
       ]
       volume = "llm-a-weights"
       # L4 first ($0.80/h), then A10 or A10G ($1.10/h), as STT-A and TTS-B.

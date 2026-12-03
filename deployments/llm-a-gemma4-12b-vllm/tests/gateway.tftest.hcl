@@ -114,6 +114,10 @@ run "runpod_flags" {
     condition     = strcontains(module.model.runpod_args, "--revision=1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee") && strcontains(module.model.runpod_args, "--model=google/gemma-4-12B-it-qat-w4a16-ct")
     error_message = "Runpod downloads the pinned Hugging Face commit"
   }
+  assert {
+    condition     = strcontains(module.model.runpod_args, "--enable-auto-tool-choice") && strcontains(module.model.runpod_args, "--tool-call-parser=gemma4") && strcontains(module.model.runpod_args, "--reasoning-parser=gemma4")
+    error_message = "Runpod serves OpenAI tool calls with the gemma4 tool and reasoning parsers"
+  }
 }
 
 run "modal_image_and_weights" {
@@ -131,6 +135,10 @@ run "modal_image_and_weights" {
   assert {
     condition     = contains(output.modal.command, "/models/gemma-4-12b-it-qat-w4a16/model") && !contains(output.modal.command, "--kv-cache-dtype=fp8")
     error_message = "vllm serve reads the Volume folder; no FP8 KV cache (the A10 has no FP8)"
+  }
+  assert {
+    condition     = contains(output.modal.command, "--enable-auto-tool-choice") && contains(output.modal.command, "--tool-call-parser=gemma4") && contains(output.modal.command, "--reasoning-parser=gemma4")
+    error_message = "Modal serves OpenAI tool calls with the gemma4 tool and reasoning parsers, as spec.args"
   }
   assert {
     condition     = strcontains(module.model.runpod_args, "--model=google/gemma-4-12B-it-qat-w4a16-ct")

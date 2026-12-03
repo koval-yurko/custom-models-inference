@@ -45,15 +45,49 @@ components:
   schemas:
     ChatMessage:
       type: object
-      required: [role, content]
+      required: [role]
       properties:
         role: { type: string, enum: [system, user, assistant, tool] }
         content:
-          description: Text, or a list of content parts.
+          description: Text, or a list of content parts. Can be null in an assistant message with tool_calls.
+          nullable: true
           oneOf:
             - type: string
             - type: array
               items: { type: object }
+        tool_calls:
+          type: array
+          description: Assistant only. The tool calls of the model. Send them back unchanged in the next request.
+          items: { $ref: "#/components/schemas/ToolCall" }
+        tool_call_id: { type: string, description: 'Tool only. The id of the tool call that this message answers.' }
+        reasoning:
+          type: string
+          nullable: true
+          description: Answer only. The thinking text of the model (vLLM --reasoning-parser), kept out of content.
+    Tool:
+      type: object
+      required: [type, function]
+      properties:
+        type: { type: string, enum: [function] }
+        function:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string }
+            description: { type: string }
+            parameters:
+              type: object
+              description: JSON Schema of the arguments. The Gemma 4 template drops anyOf, oneOf and allOf at the root of a parameter.
+    ToolCall:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [function] }
+        function:
+          type: object
+          properties:
+            name: { type: string }
+            arguments: { type: string, description: The arguments as a JSON string. }
     ChatRequest:
       type: object
       required: [model, messages]
@@ -71,6 +105,16 @@ components:
             - type: array
               items: { type: string }
         stream: { type: boolean, default: false }
+        tools:
+          type: array
+          description: Functions that the model can call. The answer then has message.tool_calls and finish_reason tool_calls.
+          items: { $ref: "#/components/schemas/Tool" }
+        tool_choice:
+          description: '"auto" (default with tools), "none", "required", or {"type": "function", "function": {"name": "..."}}.'
+          oneOf:
+            - type: string
+              enum: [auto, none, required]
+            - type: object
         response_format:
           type: object
           description: '{"type": "json_object"} or {"type": "json_schema", "json_schema": {...}} for structured output.'
@@ -88,7 +132,7 @@ components:
             properties:
               index: { type: integer }
               message: { $ref: "#/components/schemas/ChatMessage" }
-              finish_reason: { type: string, example: stop }
+              finish_reason: { type: string, enum: [stop, length, tool_calls], example: stop }
         usage:
           type: object
           properties:

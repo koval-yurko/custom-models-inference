@@ -193,6 +193,18 @@ echo "$code"; cat /tmp/out.json
 
 Expected: `200` and a short text. A call without `x-api-key` must return `401`.
 
+Tool call (the server runs with `--enable-auto-tool-choice --tool-call-parser=gemma4 --reasoning-parser=gemma4`). Use the same loop with this body:
+
+```sh
+-d '{"model":"gemma-4-12b","messages":[{"role":"user","content":"What is the weather in Paris?"}],"max_tokens":128,
+  "tools":[{"type":"function","function":{"name":"get_weather","description":"Get the current weather of a city.",
+    "parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]}'
+```
+
+Expected: `200`, `finish_reason` is `tool_calls`, and `message.tool_calls[0].function` has the name `get_weather` and the arguments `{"city": "Paris"}`. HTTP 400 with "auto tool choice requires --enable-auto-tool-choice" tells you that the platform runs an old revision without the flags.
+
+Result 2026-12-03 on `/modal` (cold start, 343 s, 2 tries): `200`, `finish_reason` `tool_calls`, `get_weather` with `{"city": "Paris"}`. The next request with the `tool` message answered `stop` with the right text, but `content` started with an empty thinking block `<|channel>thought\n<channel|>`, because the server had no `--reasoning-parser`. After `--reasoning-parser=gemma4` (same day, cold start 336 s): the tool call is the same, and the answer after the `tool` message is clean text, `content` "The current weather in Paris is 7°C with rain." A plain chat call without tools also gives clean text.
+
 The platform path gives the same answer. Change the URL in the loop to `"$GW/vertex/v1/chat/completions"`. The old path `/v1/chat/completions` goes to the first platform in `local.platforms`.
 
 **Not verified:** the gateway sends a Google ID token, and Vertex AI may accept only access tokens. If this call returns `401` or `403` with `UNAUTHENTICATED` or `PERMISSION_DENIED`, put a small token proxy on Cloud Run between the gateway and the endpoint. Result: not tested yet.
