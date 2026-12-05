@@ -56,11 +56,11 @@ Do [Modal setup (once)](../../infra/README.md#modal-setup-once) first. Run the c
    ```sh
    ./scripts/check.py deployments/llm-a-gemma4-12b-vllm
    ```
-3. Build the Modal image (a thin copy of the stock vLLM image, see `image/Dockerfile`). Use the same tag as `image_tag` in `variables.tf`. Vertex AI and Runpod keep the stock image.
+3. Build the Modal image (a thin copy of the stock vLLM image, see `image/Dockerfile`). Use the same tag as `image_tag` in `variables.tf`. Runpod uses the same image (`platform_options.runpod.own_image`, since 2026-12-05). Vertex AI keeps the stock image.
    ```sh
    gcloud builds submit deployments/llm-a-gemma4-12b-vllm/image \
      --config=deployments/llm-a-gemma4-12b-vllm/image/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.1 --region=$GCP_REGION
    ```
 4. Plan and apply. The plan makes a new API config (the `/modal/...` paths and the wake-up route `GET /health`), updates the gateway and the CORS proxy in place, and removes the Vertex AI target from the proxy. Stop if the plan replaces the gateway or destroys the Vertex AI endpoint.
    ```sh
@@ -204,6 +204,29 @@ Tool call (the server runs with `--enable-auto-tool-choice --tool-call-parser=ge
 Expected: `200`, `finish_reason` is `tool_calls`, and `message.tool_calls[0].function` has the name `get_weather` and the arguments `{"city": "Paris"}`. HTTP 400 with "auto tool choice requires --enable-auto-tool-choice" tells you that the platform runs an old revision without the flags.
 
 Result 2026-12-03 on `/modal` (cold start, 343 s, 2 tries): `200`, `finish_reason` `tool_calls`, `get_weather` with `{"city": "Paris"}`. The next request with the `tool` message answered `stop` with the right text, but `content` started with an empty thinking block `<|channel>thought\n<channel|>`, because the server had no `--reasoning-parser`. After `--reasoning-parser=gemma4` (same day, cold start 336 s): the tool call is the same, and the answer after the `tool` message is clean text, `content` "The current weather in Paris is 7°C with rain." A plain chat call without tools also gives clean text.
+
+Text, then a tool call in the same answer (issue `koval-yurko/custom-models-inference#1`). The Gemma 4 turn format is thought, tool call, tool response, text. When the client asks for text first (for example "call `lesson_complete` after your wrap-up"), the model writes the text and then repeats the empty block `<|channel>thought\n<channel|>` (token ids `100 45518 107 101`) until `max_tokens`. The `gemma4` parser puts each repeat into `reasoning` ("thought thought ..."), and no `tool_calls` come. Measured on 2026-12-05 on `/modal` (vLLM v0.33.0, image 0.1.0):
+
+| Request | Result |
+|---|---|
+| Issue repro, thinking off (default) | 2 of 2 loop, `finish_reason` `length` |
+| Same, `chat_template_kwargs.enable_thinking: true` | 2 of 3 text then `lesson_complete`, 1 of 3 loop |
+| Same, `logit_bias {"100": -100}` (no `<\|channel>`) | 3 of 3 text then `lesson_complete({})`, `finish_reason` `tool_calls`; streaming also clean |
+| Tool description "call this first", then the tool result | `lesson_complete({})`, then the wrap-up text after the `tool` message |
+
+A thought block is valid only at the start of an answer. So the Modal image 0.2.1 adds the logits processor `image/gemma4_channel_guard.py`, which bans `<|channel>` after the first generated token. Model Runner V2 of vLLM v0.33.0 accepts only processors of `vllm.v1.worker.gpu.sample.logits_processor` (image 0.2.0 used the old interface and did not start). `image/check_guard.py` runs the guard once at build time.
+
+Result 2026-12-05 on `/modal` with image 0.2.1 (cold start 124 s), without `logit_bias`:
+
+| Request | Result |
+|---|---|
+| Issue repro, thinking off (default) | 3 of 3 text then `lesson_complete({})`, `finish_reason` `tool_calls`, `reasoning` empty |
+| Issue repro, streaming | text in `delta.content`, then `lesson_complete({})`, `finish_reason` `tool_calls`, no reasoning |
+| Plain chat; save a word; answer after the `tool` message | clean text; `add_words_to_collection({"words": ["serendipity"]})`; clean text |
+| `max_tokens: 8000` | accepted (the cap limits, it does not reject) |
+| Issue repro, `enable_thinking: true` | 1 of 2 text then `lesson_complete`; 1 of 2 wrote `call: lesson_complete()` and `thought` lines as plain text in `content`, `finish_reason` `stop` |
+
+So keep thinking off (the default) for clients that need text and then a tool call. `--override-generation-config={"max_new_tokens": 4096}` is a server-wide output limit, so a runaway answer stops before the 300 s gateway deadline. Runpod uses the same image and flags since 2026-12-05 (`own_image`, `extra_args`). Runpod args are 1 string without quotes, so there the cap is `--override-generation-config.max_new_tokens=4096` (vLLM reads the dotted form as the same JSON). A new image tag or flag replaces the Runpod endpoint in the apply, and the proxy gets the new URL. Result on `/runpod` (new endpoint, cold start 228 s with the image pull): the same table as above, issue repro 3 of 3 and streaming OK. Vertex AI keeps the stock image and does not have the guard. A client on Vertex AI can send `"logit_bias": {"100": -100}` with thinking off. For a voice client, the Gemma-native order is the safe one: call the tool first, then speak the text after the tool result.
 
 The platform path gives the same answer. Change the URL in the loop to `"$GW/vertex/v1/chat/completions"`. The old path `/v1/chat/completions` goes to the first platform in `local.platforms`.
 

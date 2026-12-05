@@ -10,6 +10,12 @@ mock_provider "runpod" {
   }
 }
 
+# The registry credential of infra/core, found by name. The mock provider cannot fill the data source.
+override_module {
+  target  = module.model.module.runpod[0].module.registry[0]
+  outputs = { id = "reg1" }
+}
+
 variables {
   project_id      = "p"
   modal_workspace = "ws"

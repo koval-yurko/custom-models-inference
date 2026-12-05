@@ -97,6 +97,11 @@ module "model" {
         "vllm", "serve", "/models/${local.model_dir}/model", "--served-model-name=gemma-4-12b", "--max-model-len=32768",
         "--host=0.0.0.0", "--port=8080", "--enable-auto-tool-choice", "--tool-call-parser=gemma4",
         "--reasoning-parser=gemma4",
+        # Modal only (own image): stops the "<|channel>thought" loop after text, so a tool call can follow text
+        # (image/gemma4_channel_guard.py). max_new_tokens is a server-wide output limit: a runaway answer ends in about
+        # 3 minutes at 25 tokens/s, before the 300 s gateway deadline.
+        "--logits-processors=gemma4_channel_guard:Gemma4ChannelGuard",
+        "--override-generation-config={\"max_new_tokens\": 4096}",
       ]
       volume = "llm-a-weights"
       # L4 first ($0.80/h), then A10 or A10G ($1.10/h), as STT-A and TTS-B.
@@ -117,7 +122,11 @@ module "model" {
     # L4, A5000 or 3090: Ampere has no native FP8, so no --kv-cache-dtype=fp8 here. vLLM downloads the weights at start.
     runpod = {
       # serve, workers_max, gpu_pools: see deploy.yaml.
-      serve       = try(local.cfg.runpod.serve, true)
+      serve = try(local.cfg.runpod.serve, true)
+      # The Modal image (stock vLLM plus the <|channel> guard) and the same 2 flags as the Modal command (issue #1).
+      # Runpod args are 1 string without quotes, so the cap uses the dotted form of --override-generation-config.
+      own_image   = "llm-a-gemma4-12b-vllm:${var.image_tag}"
+      extra_args  = ["--logits-processors=gemma4_channel_guard:Gemma4ChannelGuard", "--override-generation-config.max_new_tokens=4096"]
       gpu_pools   = try(local.cfg.runpod.gpu_pools, ["AMPERE_24"])
       workers_max = try(local.cfg.runpod.workers_max, 1)
     }

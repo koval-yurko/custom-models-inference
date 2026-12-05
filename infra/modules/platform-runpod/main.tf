@@ -18,8 +18,9 @@ locals {
   name      = try(var.options.name, var.name)
   secret    = try(var.options.hf_token_secret, null)
   stock     = try(var.spec.image.stock, null)
-  own       = try(var.spec.image.own, null)
-  image     = local.own != null ? "${var.region}-docker.pkg.dev/${var.project_id}/models/${local.own}" : local.stock
+  # options.own_image: an own image for Runpod only, when the other platforms keep spec.image (LLM-A: the guard image).
+  own   = try(var.options.own_image, null) != null ? var.options.own_image : try(var.spec.image.own, null)
+  image = local.own != null ? "${var.region}-docker.pkg.dev/${var.project_id}/models/${local.own}" : local.stock
 
   # The weights path that {model} and env MODEL get.
   model_path = local.volume != null ? "/runpod-volume/${coalesce(local.gcs_dir, "-")}" : try(local.weights.hf_repo, null)

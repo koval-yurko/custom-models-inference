@@ -11,6 +11,12 @@ mock_provider "runpod" {
   }
 }
 
+# The registry credential of infra/core, found by name. The mock provider cannot fill the data source.
+override_module {
+  target  = module.model.module.runpod[0].module.registry[0]
+  outputs = { id = "reg1" }
+}
+
 variables {
   project_id      = "p"
   modal_workspace = "ws"
@@ -118,6 +124,10 @@ run "runpod_flags" {
     condition     = strcontains(module.model.runpod_args, "--enable-auto-tool-choice") && strcontains(module.model.runpod_args, "--tool-call-parser=gemma4") && strcontains(module.model.runpod_args, "--reasoning-parser=gemma4")
     error_message = "Runpod serves OpenAI tool calls with the gemma4 tool and reasoning parsers"
   }
+  assert {
+    condition     = strcontains(module.model.runpod_args, "--logits-processors=gemma4_channel_guard:Gemma4ChannelGuard --override-generation-config.max_new_tokens=4096")
+    error_message = "Runpod bans the <|channel> loop after text (issue #1) and caps the output tokens, as the Modal command"
+  }
 }
 
 run "modal_image_and_weights" {
@@ -129,7 +139,7 @@ run "modal_image_and_weights" {
   }
 
   assert {
-    condition     = output.modal.image == "us-central1-docker.pkg.dev/p/models/llm-a-gemma4-12b-vllm:0.1.0" && output.modal.hf_repos == { model = "google/gemma-4-12B-it-qat-w4a16-ct" }
+    condition     = output.modal.image == "us-central1-docker.pkg.dev/p/models/llm-a-gemma4-12b-vllm:0.2.1" && output.modal.hf_repos == { model = "google/gemma-4-12B-it-qat-w4a16-ct" }
     error_message = "Modal gets the thin own image of image/ and the weights in the Volume folder model"
   }
   assert {
@@ -141,7 +151,11 @@ run "modal_image_and_weights" {
     error_message = "Modal serves OpenAI tool calls with the gemma4 tool and reasoning parsers, as spec.args"
   }
   assert {
+    condition     = contains(output.modal.command, "--logits-processors=gemma4_channel_guard:Gemma4ChannelGuard") && contains(output.modal.command, "--override-generation-config={\"max_new_tokens\": 4096}")
+    error_message = "Modal bans the <|channel> loop after text (issue #1) and caps the output tokens"
+  }
+  assert {
     condition     = strcontains(module.model.runpod_args, "--model=google/gemma-4-12B-it-qat-w4a16-ct")
-    error_message = "Runpod keeps the stock image and its Hugging Face download"
+    error_message = "Runpod downloads the weights from Hugging Face (own image, no volume)"
   }
 }

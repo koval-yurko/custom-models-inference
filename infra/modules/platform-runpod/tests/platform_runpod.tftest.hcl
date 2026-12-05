@@ -424,3 +424,21 @@ run "serve_false_keeps_volumes_and_template" {
     error_message = "serve = false keeps the volumes"
   }
 }
+
+run "own_image_option_overrides_stock" {
+  command = apply
+
+  override_module {
+    target  = module.registry[0]
+    outputs = { id = "reg1" }
+  }
+
+  variables {
+    options = { own_image = "llm-a-gemma4-12b-vllm:0.2.1" }
+  }
+
+  assert {
+    condition     = runpod_template.this.image == "us-central1-docker.pkg.dev/p/models/llm-a-gemma4-12b-vllm:0.2.1" && runpod_template.this.registry == "reg1" && runpod_template.this.env["SETUP_PLATFORM"] == "runpod"
+    error_message = "options.own_image replaces the stock spec.image on Runpod only, with the registry credential"
+  }
+}

@@ -18,7 +18,7 @@ variable "gateway_region" {
 variable "image_tag" {
   description = "Tag of the Modal image that image/cloudbuild.yaml pushed to the models repo (Vertex AI and Runpod use the stock image)."
   type        = string
-  default     = "0.1.0"
+  default     = "0.2.1"
 }
 
 variable "modal_workspace" {
