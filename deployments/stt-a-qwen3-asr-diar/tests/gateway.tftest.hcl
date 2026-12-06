@@ -38,8 +38,11 @@ run "gateway_requires_api_key" {
     error_message = "every path must need the api_key"
   }
   assert {
-    condition     = alltrue([for p in values(module.model.openapi.paths) : alltrue([for m, op in p : m == "options" ? op.security == [] : !contains(keys(op), "security")])])
-    error_message = "only the OPTIONS (CORS preflight) operations may override the global security"
+    # The proxy checks the key on its paths (interactions, /health); the gateway checks it on the stt_api paths.
+    condition = alltrue([for path, p in module.model.openapi.paths : alltrue([for m, op in p :
+      m == "options" || length(regexall("/(v1beta/interactions|health)$", path)) > 0 ? op.security == [] : !contains(keys(op), "security")
+    ])])
+    error_message = "OPTIONS and the proxy paths have no gateway key check; the stt_api paths keep it"
   }
   assert {
     condition = toset(keys(module.model.openapi.paths)) == toset(flatten([for prefix in concat([""], [for p in module.model.serving_platforms : "/${p}"]) : [

@@ -85,3 +85,28 @@ resource "google_apikeys_key" "gateways" {
     }
   }
 }
+
+# The same key in Secret Manager. The CORS proxy of each model checks it (env API_KEY), because the gateway does not
+# check the key on the paths to the proxy: OpenAI-style clients send it as "Authorization: Bearer <key>", and API
+# Gateway can read a key only from x-api-key or ?key=. A new key (the resource replaced) needs a higher
+# secret_data_wo_version, then a new proxy revision (apply each deployment, or redeploy the proxies).
+resource "google_secret_manager_secret" "gateway_api_key" {
+  count = length(local.gateway_apis) > 0 ? 1 : 0
+
+  project   = var.project_id
+  secret_id = "gateway-api-key"
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_version" "gateway_api_key" {
+  count = length(local.gateway_apis) > 0 ? 1 : 0
+
+  secret                 = google_secret_manager_secret.gateway_api_key[0].id
+  secret_data_wo         = google_apikeys_key.gateways[0].key_string
+  secret_data_wo_version = 1
+}

@@ -29,3 +29,9 @@ variable "contracts" {
   description = "Contract files (OpenAPI 3 fragments in YAML: info.description, tags, paths, components). The first one gives the common text (infra/api/common.yaml)."
   type        = list(string)
 }
+
+variable "bearer" {
+  description = "true: the routes also take the key as Authorization: Bearer <key> (the CORS proxy checks it; the model module). false: only x-api-key (a gateway in front of 1 Cloud Run service, TTS-A)."
+  type        = bool
+  default     = false
+}

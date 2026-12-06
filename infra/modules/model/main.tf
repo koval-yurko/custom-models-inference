@@ -56,7 +56,11 @@ module "cors_proxy" {
   targets          = { for p, t in local.targets : p => { url = t.url, append_path = t.append_path, auth = t.auth } }
   default_platform = local.serving[0]
   # 1 provider key per non-google auth: env RUNPOD_API_KEY (MODAL_API_KEY) from the infra/core secret runpod-api-key (modal-api-key).
-  secret_env                    = { for a in distinct([for t in values(local.targets) : t.auth if t.auth != "google"]) : "${upper(a)}_API_KEY" => "${a}-api-key" }
+  # API_KEY: the gateway API key (infra/core secret gateway-api-key). The proxy checks it, not the gateway.
+  secret_env = merge(
+    { for a in distinct([for t in values(local.targets) : t.auth if t.auth != "google"]) : "${upper(a)}_API_KEY" => "${a}-api-key" },
+    { API_KEY = "gateway-api-key" },
+  )
   timeout                       = "${max([for t in values(local.targets) : t.deadline]...)}s"
   gateway_service_account_email = module.gateway.service_account_email
   extra_invokers                = var.proxy_invokers
@@ -77,7 +81,7 @@ module "gateway" {
   # platform starts a container first (Modal holds the request; the proxy follows its 303 and answers 429 after COLD_WAIT).
   # Vertex AI routes no GET: the proxy sends POST {} instead and answers 429 (starting) or 200 (wake_path).
   extra_paths = merge(var.extra_paths, var.wake ? {
-    (var.spec.health_route) = { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 300 }
+    (var.spec.health_route) = { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 300, proxy = true }
   } : {})
 }
 
@@ -88,6 +92,7 @@ module "api_docs" {
   count  = var.api_docs == null ? 0 : 1
 
   title           = var.api_docs.title
+  bearer          = true # the CORS proxy takes x-api-key or Authorization: Bearer
   description     = var.api_docs.description
   base_url        = module.gateway.gateway_url
   platforms       = local.serving

@@ -11,7 +11,13 @@
 # WAKE (optional): the health route of the model. A GET on it is a wake-up call of the UI. Vertex AI routes no GET, but
 # any POST at 0 replicas starts the scale-up (it answers 429 at once), so for a google target the proxy sends POST {}
 # instead and answers 429 (starting) or 200 (a replica answered). Tested 2026-12-01: target_replicas went 0 -> 1.
-import http.client, json, os, sys, time, urllib.request
+# API key: the gateway does not check it on the paths to this proxy, so OpenAI-style clients can send
+# "Authorization: Bearer <key>". The gateway moves that header to X-Forwarded-Authorization and puts its own ID token in
+# Authorization. The proxy accepts the key (API_KEY, a secret) from x-api-key or from that Bearer header, else 401.
+# TRUSTED_CALLERS (comma-separated SA emails, the extra_invokers such as stt_api) call the proxy directly: IAM already
+# allows only them and the gateway, so they need no key. Cloud Run checks the ID token and passes it on without the
+# signature, so the proxy reads only its email claim.
+import base64, hmac, http.client, json, os, sys, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urljoin, urlsplit
 
@@ -26,6 +32,8 @@ _tok = {"value": "", "exp": 0.0}
 KEYS = {"runpod": "RUNPOD_API_KEY", "modal": "MODAL_API_KEY"}  # auth -> env var (a Secret Manager secret)
 MAX_HOPS = 10  # Modal allows 20 redirects; 10 x 150 s is far above COLD_WAIT
 WAKE = os.environ.get("WAKE", "")  # the health route of the model, or "" (no wake route)
+API_KEY = os.environ.get("API_KEY", "")  # the gateway API key; missing: only TRUSTED_CALLERS get in (fail closed)
+TRUSTED = {e for e in os.environ.get("TRUSTED_CALLERS", "").split(",") if e}  # SA emails that need no key
 _ok = {}  # platform id -> time of its last answer below 500 (in this instance)
 
 
@@ -72,6 +80,33 @@ def redirect(auth, status, headers, url):
     """The absolute URL of a Modal 303 (or 302) to follow, else None. Only Modal: other platforms keep their answer."""
     loc = next((v for k, v in headers if k.lower() == "location"), None)
     return urljoin(url, loc) if auth == "modal" and status in (302, 303) and loc else None
+
+
+def caller_email(authorization):
+    """The email claim of the Cloud Run ID token in Authorization, or "" when it cannot be read."""
+    try:
+        payload = authorization.split(" ", 1)[1].split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("email", "")
+    except (IndexError, ValueError, AttributeError):
+        return ""
+
+
+def client_key(headers):
+    """The API key of the client: x-api-key, else the Bearer value of X-Forwarded-Authorization (set by the gateway)."""
+    key = headers.get("x-api-key") or ""
+    if not key:
+        scheme, _, value = (headers.get("x-forwarded-authorization") or "").partition(" ")
+        key = value.strip() if scheme.lower() == "bearer" else ""
+    return key
+
+
+def allowed(headers, api_key, trusted):
+    """True for a trusted direct caller, or for a request with the right key. No API_KEY: nobody else gets in."""
+    email = caller_email(headers.get("authorization") or "")
+    if email and email in trusted:
+        return True
+    key = client_key(headers)
+    return bool(api_key) and bool(key) and hmac.compare_digest(key.encode(), api_key.encode())
 
 
 def path_of(u):
@@ -131,6 +166,11 @@ class H(BaseHTTPRequestHandler):
 
     def forward(self, method):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if method == "POST" else None
+        if not allowed(self.headers, API_KEY, TRUSTED):
+            msg = {"error": {"message": "missing or invalid API key (x-api-key or Authorization: Bearer)",
+                             "type": "invalid_request_error", "code": "invalid_api_key"}}
+            return self.reply(401, {"Content-Type": "application/json", "WWW-Authenticate": "Bearer"},
+                              [json.dumps(msg).encode()])
         try:
             pid, rest = pick(self.path, TARGETS, DEFAULT)
             t = TARGETS[pid]

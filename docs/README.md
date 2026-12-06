@@ -9,6 +9,7 @@ Short guides with diagrams. Details are in [`infra/README.md`](../infra/README.m
 | [gateway-and-streaming.md](gateway-and-streaming.md) | What API Gateway does, and how streaming works |
 | [backends.md](backends.md) | Cloud Run and Vertex AI, cold start and cost, Slack messages at scale up and down |
 | [auth-and-ui.md](auth-and-ui.md) | Keys and tokens, the test UI, common errors |
+| [openai-clients.md](openai-clients.md) | How an OpenAI-style client (Meetily) calls the LLM: base URL, key, model, limits |
 
 Older notes: [`research/`](research/) (options and prices) and [`specs/`](specs/) (design and plans, dated).
 

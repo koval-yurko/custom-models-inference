@@ -38,15 +38,15 @@ run "api_key_and_cors_preflight" {
 
   assert {
     condition     = output.openapi.security == [{ api_key = [] }]
-    error_message = "every path must need the api_key"
+    error_message = "the global default needs the api_key (paths to another backend use it)"
   }
   assert {
     condition     = output.openapi.securityDefinitions.api_key == { type = "apiKey", name = "x-api-key", in = "header" }
     error_message = "the API key must come from the x-api-key header"
   }
   assert {
-    condition     = alltrue(flatten([for p in values(output.openapi.paths) : [for m, op in p : m == "options" || !contains(keys(op), "security")]]))
-    error_message = "only the OPTIONS (CORS preflight) operations may override the global security"
+    condition     = alltrue(flatten([for p in values(output.openapi.paths) : [for m, op in p : op.security == []]]))
+    error_message = "the paths to the proxy have no gateway key check: the proxy checks x-api-key or Authorization: Bearer"
   }
   assert {
     condition     = alltrue([for p in values(output.openapi.paths) : p.options.security == []])
@@ -147,4 +147,24 @@ run "gateway_id_max_27" {
     gateway_id = "a-gateway-id-that-is-too-long"
   }
   expect_failures = [var.gateway_id]
+}
+
+run "extra_path_to_another_backend_keeps_the_gateway_key" {
+  command = apply
+
+  variables {
+    extra_paths = {
+      "/v1beta/files" = { backend_url = "https://stt-api", methods = ["get"], deadline = 30 }
+      "/health"       = { backend_url = "https://proxy", methods = ["get"], deadline = 300, proxy = true }
+    }
+  }
+
+  assert {
+    condition     = !contains(keys(output.openapi.paths["/v1beta/files"].get), "security") && !contains(keys(output.openapi.paths["/vertex/v1beta/files"].get), "security")
+    error_message = "a path to another backend keeps the global gateway key check"
+  }
+  assert {
+    condition     = output.openapi.paths["/health"].get.security == [] && output.openapi.paths["/v1/chat/completions"].post.security == []
+    error_message = "every path to the proxy (also an extra path such as the wake route) leaves the key check to the proxy"
+  }
 }

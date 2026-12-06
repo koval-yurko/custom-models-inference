@@ -39,8 +39,8 @@ run "gateway_requires_api_key" {
     error_message = "the API key must come from the x-api-key header"
   }
   assert {
-    condition     = alltrue(flatten([for p in values(module.model.openapi.paths) : [for m, op in p : m == "options" || !contains(keys(op), "security")]]))
-    error_message = "only the OPTIONS (CORS preflight) operations may override the global security"
+    condition     = alltrue(flatten([for p in values(module.model.openapi.paths) : [for m, op in p : op.security == []]]))
+    error_message = "all LLM-A paths go to the proxy, which checks the key (x-api-key or Authorization: Bearer)"
   }
   assert {
     condition     = alltrue([for p in values(module.model.openapi.paths) : p.options.security == []])

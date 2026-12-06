@@ -2,19 +2,20 @@
 
 ## What the gateway does
 
-The gateway is the only public door. It checks the API key. A request without a valid key never reaches a backend, so it never starts a GPU.
+The gateway is the only public door. A request without a valid API key never reaches a GPU platform. The key comes as `x-api-key: <key>` or, on the model routes, as `Authorization: Bearer <key>` (OpenAI SDK clients). API Gateway can read a key only from 1 named header, so on the paths to the CORS proxy the proxy checks the key. On the other paths (the STT files paths, TTS-A) the gateway checks `x-api-key`.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant G as API Gateway
     participant B as Private backend<br/>(LLM: CORS proxy)
-    C->>G: POST /v1/... + x-api-key
-    G->>G: Check the key
+    C->>G: POST /v1/... + x-api-key or Authorization: Bearer
+    G->>B: Same request + Google ID token of the gateway SA<br/>(client Authorization moves to X-Forwarded-Authorization)
+    B->>B: Check the key
     alt key is wrong
-        G-->>C: 4xx (backend not called)
+        B-->>C: 401 (no GPU platform called)
     else key is valid
-        G->>B: Same request + Google ID token of the gateway SA
+        B->>B: Call the GPU platform
         B-->>G: Response
         G-->>C: Response
     end

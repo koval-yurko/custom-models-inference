@@ -1,6 +1,9 @@
-# Public API Gateway for one model. The gateway checks the API key, so a request without a valid key never starts
-# a replica. It calls the CORS proxy with a Google ID token of the gateway SA. The proxy picks the platform by the
-# first path segment (/vertex/v1/...). The old paths without a prefix go to the default platform.
+# Public API Gateway for one model. It calls the CORS proxy with a Google ID token of the gateway SA. The proxy checks
+# the API key (x-api-key, or Authorization: Bearer for OpenAI-style clients), so a request without a valid key never
+# starts a replica. API Gateway can read a key only from x-api-key or ?key=, so the paths to the proxy have no gateway
+# key check (security = []). Paths to another backend (extra_paths, for example the STT-A stt_api) keep the gateway
+# check. The proxy picks the platform by the first path segment (/vertex/v1/...). The old paths without a prefix go to
+# the default platform.
 # Streaming: the provider has no field for it. Run scripts/gateway-streaming.py after apply.
 
 locals {
@@ -8,15 +11,15 @@ locals {
 
   # One entry per OpenAPI path: the methods, the backend and the deadline. The old path uses the default platform.
   model_paths = merge(
-    { for r in var.routes : r => { name = r, methods = var.methods, address = var.backend_url, deadline = var.deadlines[local.default] } },
+    { for r in var.routes : r => { name = r, methods = var.methods, address = var.backend_url, deadline = var.deadlines[local.default], proxy = true } },
     merge([for p in var.platforms : {
-      for r in var.routes : "/${p}${r}" => { name = "${p} ${r}", methods = var.methods, address = var.backend_url, deadline = var.deadlines[p] }
+      for r in var.routes : "/${p}${r}" => { name = "${p} ${r}", methods = var.methods, address = var.backend_url, deadline = var.deadlines[p], proxy = true }
     }]...),
   )
   extra = merge(
-    { for k, e in var.extra_paths : k => { name = "extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline } },
+    { for k, e in var.extra_paths : k => { name = "extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline, proxy = e.proxy } },
     merge([for p in var.platforms : {
-      for k, e in var.extra_paths : "/${p}${k}" => { name = "${p} extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline }
+      for k, e in var.extra_paths : "/${p}${k}" => { name = "${p} extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline, proxy = e.proxy }
     }]...),
   )
 
@@ -27,7 +30,8 @@ locals {
     k => v if length(v) > 0
   } }
 
-  # OpenAPI 2.0. Only the listed paths reach the backends. Every path needs the API key.
+  # OpenAPI 2.0. Only the listed paths reach the backends. Every path needs the API key: the proxy checks it on its
+  # paths, the gateway on the others.
   # x-google-backend is on each operation: API Gateway ignores it on a path.
   openapi = {
     swagger  = "2.0"
@@ -40,8 +44,9 @@ locals {
     security = [{ api_key = [] }]
     paths = { for path, e in merge(local.model_paths, local.extra) : path => merge(
       { for m in e.methods : m => merge(local.params[path], {
-        operationId = replace(title(replace("${e.name} ${m}", "/[^a-zA-Z0-9]+/", " ")), " ", "")
-        responses   = { "200" = { description = "OK" } }
+        operationId             = replace(title(replace("${e.name} ${m}", "/[^a-zA-Z0-9]+/", " ")), " ", "")
+        responses               = { "200" = { description = "OK" } }
+        }, e.proxy ? { security = [] } : {}, {
         x-google-backend = {
           address          = e.address
           path_translation = "APPEND_PATH_TO_ADDRESS"

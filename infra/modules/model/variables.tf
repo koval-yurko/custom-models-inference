@@ -73,11 +73,12 @@ variable "platform_options" {
 }
 
 variable "extra_paths" {
-  description = "Gateway paths to another backend (STT-A stt_api): path -> {backend_url, methods, deadline}. Each also gets /<platform><path>."
+  description = "Gateway paths to another backend (STT-A stt_api): path -> {backend_url, methods, deadline}. Each also gets /<platform><path>. The gateway checks the API key on them (proxy = false)."
   type = map(object({
     backend_url = string
     methods     = list(string)
     deadline    = number
+    proxy       = optional(bool, false)
   }))
   default = {}
 }

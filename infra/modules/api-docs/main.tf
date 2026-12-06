@@ -53,13 +53,17 @@ locals {
       }],
       [for p in var.platforms : { url = "${var.base_url}/${p}", description = p, x-platform = p }],
     ) : { for k, v in s : k => v if v != null }]
-    security = [{ api_key = [] }]
+    # OR: either scheme works. The STT files routes (stt_api) still need x-api-key: the gateway checks them.
+    security = var.bearer ? [{ api_key = [] }, { bearer = [] }] : [{ api_key = [] }]
     tags     = flatten([for c in local.contracts : try(c.tags, [])])
     paths    = local.paths
     components = {
-      securitySchemes = { api_key = { type = "apiKey", in = "header", name = "x-api-key" } }
-      schemas         = merge([for c in local.contracts : try(c.components.schemas, {})]...)
-      responses       = merge([for c in local.contracts : try(c.components.responses, {})]...)
+      securitySchemes = merge(
+        { api_key = { type = "apiKey", in = "header", name = "x-api-key" } },
+        var.bearer ? { bearer = { type = "http", scheme = "bearer", description = "The same API key as Authorization: Bearer <key> (OpenAI SDK api_key)." } } : {},
+      )
+      schemas   = merge([for c in local.contracts : try(c.components.schemas, {})]...)
+      responses = merge([for c in local.contracts : try(c.components.responses, {})]...)
     }
   }
 }

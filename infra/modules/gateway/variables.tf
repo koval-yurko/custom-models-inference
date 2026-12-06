@@ -56,11 +56,12 @@ variable "deadlines" {
 }
 
 variable "extra_paths" {
-  description = "Paths to another backend (for example the STT-A stt_api service): path -> {backend_url, methods, deadline}. They get the same prefix rule as the routes."
+  description = "Paths to another backend (for example the STT-A stt_api service): path -> {backend_url, methods, deadline, proxy}. They get the same prefix rule as the routes. proxy = true: the backend is the CORS proxy (the wake route), which checks the API key, so the gateway does not. false (default): the gateway checks the key."
   type = map(object({
     backend_url = string
     methods     = list(string)
     deadline    = number
+    proxy       = optional(bool, false)
   }))
   default = {}
 }

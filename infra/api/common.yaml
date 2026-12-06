@@ -4,8 +4,13 @@
 info:
   description: |
     ## Authentication
-    Send the API key in the `x-api-key` header with every request. Click **Authorize** and paste the key.
-    A request without a valid key gets `401` or `403` from the gateway and never starts a GPU.
+    Send the API key with every request, in 1 of 2 forms. Click **Authorize** and paste the key.
+    - `x-api-key: <key>` works on every route.
+    - `Authorization: Bearer <key>` works on the model routes (and `GET /health`), so an OpenAI SDK client can use
+      `api_key=<key>` and `base_url=<gateway>/<platform>`. The STT files routes take only `x-api-key`.
+
+    A request without a valid key gets `401` (from the proxy, OpenAI error shape, code `invalid_api_key`) or `401`/`403`
+    (from the gateway, files routes). It never starts a GPU.
 
     ## Platforms
     The same model runs on more than 1 GPU platform. Pick one in the **Servers** list:
@@ -67,7 +72,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unauthorized:
-      description: The `x-api-key` header is missing or not valid (gateway answer).
+      description: "The API key is missing or not valid (`x-api-key` or `Authorization: Bearer`)."
     Starting:
       description: The platform starts a container. Retry the same call after the `Retry-After` seconds.
       headers:

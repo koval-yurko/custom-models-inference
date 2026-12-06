@@ -137,11 +137,13 @@ The job mounts the bucket with GCS FUSE at `/models` and runs `hf download --loc
 ### How it works
 
 ```
-client --x-api-key--> API Gateway (*.gateway.dev) --ID token of the gateway SA--> Cloud Run (private)
+client --API key--> API Gateway (*.gateway.dev) --ID token of the gateway SA--> Cloud Run (private)
 ```
 
 - The Cloud Run service stays private. Only the invokers of the module can call its `run.app` URL.
-- The gateway URL is public. The gateway checks the `x-api-key` header before it calls Cloud Run. A request without a valid key gets `401`, and no instance starts.
+- The gateway URL is public. A request without a valid key gets `401`, and no GPU starts. Who checks the key:
+  - A path to the [CORS proxy](#cors-proxy) (every model route and `GET /health` of a deployment on the model module): the proxy. It takes the key as `x-api-key: <key>` or as `Authorization: Bearer <key>`, so an OpenAI SDK client works with `api_key=<key>`. API Gateway can read a key only from 1 named header or `?key=`, so these paths have `security = []` in the gateway spec.
+  - Any other path (the STT files paths to `stt_api`, the TTS-A gateway): the gateway. It takes only `x-api-key`.
 - The gateway calls Cloud Run as its own service account. That account has `roles/run.invoker` on the service.
 - Only the paths in the OpenAPI spec of the deployment go through. All other paths get `404` at the gateway.
 
@@ -151,6 +153,7 @@ The parts are in 2 places:
 |---|---|---|
 | Gateway API and its managed service | `infra/core/gateways.tf` | The key must target the managed service. Its name has a random part, so it must exist in the same root as the key. |
 | Shared API key | `infra/core/gateways.tf` | One key for all gateways |
+| Secret `gateway-api-key` (the same key) | `infra/core/gateways.tf` | The CORS proxies read it (env `API_KEY`) to check the key |
 | Gateway service account, `run.invoker`, OpenAPI spec, API config, gateway | `deployments/<name>/gateway.tf`, or the [gateway module](#module-gateway) for a deployment on the [model module](#module-model-platforms) | These belong to one model |
 | Streaming | `scripts/gateway-streaming.py` | The provider has no streaming field |
 
@@ -171,6 +174,8 @@ WARNING: The old key stops working when the apply is done.
 cd infra/core
 terraform apply -replace='google_apikeys_key.gateways[0]'
 ```
+
+Then raise `secret_data_wo_version` of `google_secret_manager_secret_version.gateway_api_key` in `infra/core/gateways.tf` and apply `infra/core` again, so the secret gets the new key. The proxies read the `latest` version when an instance starts. An instance that runs keeps the old key until it stops (it scales to 0 after the idle time), or apply each deployment to make a new revision.
 
 If the key leaks, all gateways are open until you rotate it. Each call with a valid key can start an instance. A budget alert does not stop spend.
 
@@ -541,10 +546,10 @@ The adapter, the app file and the post-apply step are shared, so a new Modal mod
 
 `modules/gateway/` makes the gateway SA `<gateway_id>-gw`, the API config and the gateway, as the `gateway.tf` files of the older deployments do.
 
-- Paths: for each route `r`, the old path `r` and 1 path `/<platform>r` per platform. `extra_paths` (path to `{ backend_url, methods, deadline }`, for a second backend) get the same rule.
+- Paths: for each route `r`, the old path `r` and 1 path `/<platform>r` per platform. `extra_paths` (path to `{ backend_url, methods, deadline, proxy }`, for a second backend) get the same rule.
 - Path parameters: each `{name}` in a path becomes a required path parameter on every operation of the path (STT-A `/v1beta/files/{id}`). A path without one has no `parameters` key.
 - Each operation has its own `x-google-backend` with `path_translation = "APPEND_PATH_TO_ADDRESS"` and the deadline of its platform (`deadlines`). The old paths use the deadline of the first platform. There is no top-level `x-google-backend`: API Gateway ignores it on a path.
-- Every path needs the API key, except the `options` operation (CORS preflight).
+- Every path needs the API key, except the `options` operation (CORS preflight). The proxy checks it on the paths with `proxy = true` (every route, and an extra path such as the wake route): these operations have `security = []`. The gateway checks it (`x-api-key`) on the other extra paths (`proxy` defaults to `false`).
 - Inputs: `project_id`, `region` (gateway region), `gateway_id` (max 27 chars), `backend_url`, `platforms`, `routes`, `methods` (default `["post"]`), `deadlines`, `extra_paths`. Outputs: `gateway_url`, `gateway_id`, `gateway_region`, `api_config`, `service_account_email`, `address`, `openapi`.
 - `scripts/gateway-streaming.py` reads the root output `gateway_address` to import the gateway. A root without it (TTS-A, LLM-B) uses `google_api_gateway_gateway.this`.
 
@@ -581,6 +586,8 @@ Vertex AI does not answer `OPTIONS` on `:rawPredict`, and it sends no CORS heade
 - The proxy is a private Cloud Run service in the stock `python` image from the `dockerhub` proxy repo. It runs `cors_proxy.py` (standard library only, no build).
 - It answers `OPTIONS` itself with status 204 and the CORS headers (`Access-Control-Allow-Origin: *`, methods `GET, POST, OPTIONS`, headers `content-type, x-api-key, authorization`).
 - It forwards `GET` and `POST` to a target, streams the answer back, and adds the CORS headers to every answer, also to the 429.
+- API key: before it forwards a request, the proxy checks the gateway API key (env `API_KEY` from the infra/core secret `gateway-api-key`, set by the model module). It takes `x-api-key`, or the Bearer value of `X-Forwarded-Authorization`: API Gateway moves the client `Authorization` header there and puts its own ID token in `Authorization`. A wrong or missing key gets `401` with the CORS headers and an OpenAI error body (`code: invalid_api_key`). The proxy does not call a platform then. Without `API_KEY`, every request through the gateway gets `401` (fail closed). Apply `infra/core` before a deployment: a proxy revision fails when the secret `gateway-api-key` does not exist yet.
+- Direct callers: the service accounts in `extra_invokers` (env `TRUSTED_CALLERS`, STT-A: `stt_api`) need no key. IAM lets only them and the gateway SA call the proxy. Cloud Run checks the ID token and passes it to the container without the signature, so the proxy reads only its `email` claim.
 - Targets: the input `targets` maps a platform id to `{ url, append_path, auth }`. The first path segment picks the target: `/vertex/v1/chat/completions` goes to `vertex` with the path `/v1/chat/completions`. A path without a known platform segment (the old paths, for example `/v1/chat/completions`) goes to `default_platform` with the full path. The query string stays.
 - `append_path = true`: the proxy appends the path to `url` (Vertex AI `:invoke` base). `append_path = false`: `url` is one fixed URL (Vertex AI `:rawPredict`).
 - `auth = "google"`: the proxy sends its own access token. `runpod` and `modal`: the proxy sends `Authorization: Bearer <key>` with the key from `RUNPOD_API_KEY` or `MODAL_API_KEY`. These come from Secret Manager through the input `secret_env` (env name to secret ID). A missing key gives HTTP 502 with CORS headers.

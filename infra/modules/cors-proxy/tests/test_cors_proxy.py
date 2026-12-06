@@ -1,8 +1,9 @@
-import importlib.util, json, pathlib, unittest
+import base64, importlib.util, json, pathlib, unittest
 
 _spec = importlib.util.spec_from_file_location("cors_proxy", pathlib.Path(__file__).parent.parent / "cors_proxy.py")
 cp = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cp)
+cp.API_KEY = "k1"  # the handler tests send x-api-key: k1
 
 T = {
     "vertex": {"url": "https://v/x:rawPredict", "append_path": False, "auth": "google"},
@@ -100,7 +101,7 @@ class Handler(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
-            c.request("POST", "/runpod/v1/chat/completions", b"{}", {"Content-Type": "application/json"})
+            c.request("POST", "/runpod/v1/chat/completions", b"{}", {"Content-Type": "application/json", "x-api-key": "k1"})
             r = c.getresponse()
             self.assertEqual(r.status, 502)
             self.assertEqual(r.getheader("Access-Control-Allow-Origin"), "*")
@@ -145,7 +146,7 @@ class Mapping(unittest.TestCase):
         try:
             with mock.patch.object(cp.http.client, "HTTPSConnection", FakeUpstream), mock.patch.dict(os.environ, {"RUNPOD_API_KEY": "k"}):
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
-                c.request("POST", "/runpod/v1/chat/completions", b"{}", {"Content-Type": "application/json"})
+                c.request("POST", "/runpod/v1/chat/completions", b"{}", {"Content-Type": "application/json", "x-api-key": "k1"})
                 r = c.getresponse()
                 return r.status, r.getheader("Retry-After"), r.getheader("Access-Control-Allow-Origin"), r.read()
         finally:
@@ -181,6 +182,41 @@ class Mapping(unittest.TestCase):
         self.assertEqual(cp.wait_answer("runpod", 0.0, 1000.0, 280, 300)[0], 429)
         self.assertEqual(cp.wait_answer("runpod", 800.0, 1000.0, 280, 300)[0], 504)
 
+    def test_no_key_is_401_with_cors_and_no_upstream_call(self):
+        import http.client, threading
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+        cp.TARGETS, cp.DEFAULT, cp.TIMEOUT, cp.COLD_WAIT, cp.WARM_SECONDS = T, "vertex", 5, 1, 300
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), cp.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(cp.http.client, "HTTPSConnection", side_effect=AssertionError("upstream called")):
+                for headers, want in (({}, 401), ({"Authorization": "Bearer k1"}, 401)):
+                    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                    c.request("POST", "/runpod/v1/chat/completions", b"{}", {"Content-Type": "application/json", **headers})
+                    r = c.getresponse()
+                    self.assertEqual((r.status, r.getheader("Access-Control-Allow-Origin")), (want, "*"))
+                    self.assertEqual(json.loads(r.read())["error"]["code"], "invalid_api_key")
+        finally:
+            srv.shutdown()
+
+    def test_bearer_key_from_the_gateway_reaches_the_platform(self):
+        import http.client, os, threading
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+        cp.TARGETS, cp.DEFAULT, cp.TIMEOUT, cp.COLD_WAIT, cp.WARM_SECONDS = T, "vertex", 5, 1, 300
+        FakeUpstream.answer = (200, [("Content-Type", "application/json")], b"{}")
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), cp.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(cp.http.client, "HTTPSConnection", FakeUpstream), mock.patch.dict(os.environ, {"RUNPOD_API_KEY": "k"}):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                c.request("POST", "/runpod/v1/chat/completions", b"{}",
+                          {"Content-Type": "application/json", "Authorization": GW, "X-Forwarded-Authorization": "Bearer k1"})
+                self.assertEqual(c.getresponse().status, 200)
+        finally:
+            srv.shutdown()
+
     def test_good_answer_streams_through(self):
         status, _, cors, body = self.call((200, [("Content-Type", "text/event-stream")], b"data: 1\n\ndata: 2\n\n"))
         self.assertEqual((status, cors, body), (200, "*", b"data: 1\n\ndata: 2\n\n"))
@@ -207,7 +243,7 @@ class WakeHandler(unittest.TestCase):
             with mock.patch.object(cp, "WAKE", "/health"), mock.patch.object(cp.http.client, "HTTPSConnection", Rec), \
                     mock.patch.object(cp, "token", lambda: "tok"):
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
-                c.request("GET", "/vertex/health")
+                c.request("GET", "/vertex/health", headers={"x-api-key": "k1"})
                 r = c.getresponse()
                 return r.status, r.getheader("Retry-After"), r.getheader("Access-Control-Allow-Origin"), sent
         finally:
@@ -277,7 +313,7 @@ class ModalHops(unittest.TestCase):
         try:
             with mock.patch.object(cp.http.client, "HTTPSConnection", FakeHops), mock.patch.dict(os.environ, {"MODAL_API_KEY": "k"}):
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
-                c.request("POST", "/modal/v1beta/interactions", b"{}", {"Content-Type": "application/json"})
+                c.request("POST", "/modal/v1beta/interactions", b"{}", {"Content-Type": "application/json", "x-api-key": "k1"})
                 r = c.getresponse()
                 return r.status, r.getheader("Retry-After"), r.getheader("Access-Control-Allow-Origin"), r.read()
         finally:
@@ -319,6 +355,50 @@ class Load(unittest.TestCase):
 
     def test_load_targets(self):
         self.assertEqual(cp.load_targets({"TARGETS": json.dumps(T), "DEFAULT": "vertex"}), (T, "vertex"))
+
+
+def id_token(email):
+    """A Cloud Run ID token as the container sees it: the signature is removed."""
+    payload = base64.urlsafe_b64encode(json.dumps({"email": email}).encode()).decode().rstrip("=")
+    return f"Bearer eyJhbGciOiJSUzI1NiJ9.{payload}.SIGNATURE_REMOVED_BY_GOOGLE"
+
+
+GW = id_token("gw@p.iam.gserviceaccount.com")
+STT_API = "stt-api@p.iam.gserviceaccount.com"
+
+
+class ApiKey(unittest.TestCase):
+    def test_x_api_key(self):
+        self.assertTrue(cp.allowed({"authorization": GW, "x-api-key": "k1"}, "k1", set()))
+
+    def test_bearer_from_the_gateway(self):
+        self.assertTrue(cp.allowed({"authorization": GW, "x-forwarded-authorization": "Bearer k1"}, "k1", set()))
+        self.assertTrue(cp.allowed({"authorization": GW, "x-forwarded-authorization": "bearer  k1"}, "k1", set()))
+
+    def test_wrong_or_missing_key(self):
+        self.assertFalse(cp.allowed({"authorization": GW, "x-api-key": "k2"}, "k1", set()))
+        self.assertFalse(cp.allowed({"authorization": GW, "x-forwarded-authorization": "Bearer k2"}, "k1", set()))
+        self.assertFalse(cp.allowed({"authorization": GW, "x-forwarded-authorization": "Basic k1"}, "k1", set()))
+        self.assertFalse(cp.allowed({"authorization": GW}, "k1", set()))
+
+    def test_gateway_token_alone_is_not_a_key(self):
+        # The gateway ID token sits in Authorization; only X-Forwarded-Authorization holds the client value.
+        self.assertFalse(cp.allowed({"authorization": "Bearer k1"}, "k1", set()))
+
+    def test_no_api_key_configured_fails_closed(self):
+        self.assertFalse(cp.allowed({"authorization": GW, "x-api-key": ""}, "", set()))
+        self.assertFalse(cp.allowed({"authorization": GW}, "", set()))
+
+    def test_trusted_direct_caller_needs_no_key(self):
+        self.assertTrue(cp.allowed({"authorization": id_token(STT_API)}, "k1", {STT_API}))
+
+    def test_untrusted_caller_needs_a_key(self):
+        self.assertFalse(cp.allowed({"authorization": id_token("other@p.iam.gserviceaccount.com")}, "k1", {STT_API}))
+
+    def test_unreadable_token_is_not_trusted(self):
+        for auth in ("", "Bearer", "Bearer x.%%%.y", "Bearer onlyonepart"):
+            self.assertEqual(cp.caller_email(auth), "")
+            self.assertFalse(cp.allowed({"authorization": auth}, "k1", {""}))
 
 
 if __name__ == "__main__":

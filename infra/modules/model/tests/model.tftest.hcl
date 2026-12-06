@@ -173,17 +173,17 @@ run "proxy_gets_runpod_key" {
   }
 
   assert {
-    condition     = module.cors_proxy.secret_env == tomap({ RUNPOD_API_KEY = "runpod-api-key" })
+    condition     = module.cors_proxy.secret_env == tomap({ RUNPOD_API_KEY = "runpod-api-key", API_KEY = "gateway-api-key" })
     error_message = "the proxy reads the Runpod key from the secret runpod-api-key"
   }
 }
 
-run "vertex_only_has_no_secret" {
+run "vertex_only_has_only_the_gateway_key" {
   command = apply
 
   assert {
-    condition     = length(module.cors_proxy.secret_env) == 0
-    error_message = "vertex uses the Google token: no secret env"
+    condition     = module.cors_proxy.secret_env == tomap({ API_KEY = "gateway-api-key" })
+    error_message = "vertex uses the Google token: only the gateway API key, no provider key"
   }
 }
 
@@ -206,7 +206,7 @@ run "runpod_only" {
     error_message = "no aiplatform.user binding without a google target"
   }
   assert {
-    condition     = module.cors_proxy.secret_env == tomap({ RUNPOD_API_KEY = "runpod-api-key" })
+    condition     = module.cors_proxy.secret_env == tomap({ RUNPOD_API_KEY = "runpod-api-key", API_KEY = "gateway-api-key" })
     error_message = "a runpod-only proxy still gets the Runpod key"
   }
 }
@@ -281,7 +281,7 @@ run "modal" {
     error_message = "the proxy gets the modal target; modal is the default"
   }
   assert {
-    condition     = module.cors_proxy.secret_env == tomap({ MODAL_API_KEY = "modal-api-key" })
+    condition     = module.cors_proxy.secret_env == tomap({ MODAL_API_KEY = "modal-api-key", API_KEY = "gateway-api-key" })
     error_message = "the proxy reads the Modal key from the secret modal-api-key"
   }
   assert {

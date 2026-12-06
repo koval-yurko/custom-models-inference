@@ -38,8 +38,8 @@ run "gateway_requires_api_key" {
     error_message = "every path must need the api_key"
   }
   assert {
-    condition     = alltrue([for p in values(module.model.openapi.paths) : alltrue([for m, op in p : m == "options" ? op.security == [] : !contains(keys(op), "security")])])
-    error_message = "only the OPTIONS (CORS preflight) operations may override the global security"
+    condition     = alltrue(flatten([for p in values(module.model.openapi.paths) : [for m, op in p : op.security == []]]))
+    error_message = "all LLM-B paths go to the proxy, which checks the key (x-api-key or Authorization: Bearer)"
   }
   assert {
     condition     = toset(keys(module.model.openapi.paths)) == toset(flatten([for prefix in concat([""], [for p in module.model.serving_platforms : "/${p}"]) : ["${prefix}/generate", "${prefix}/extract", "${prefix}/health"]]))

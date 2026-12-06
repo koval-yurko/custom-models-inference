@@ -50,8 +50,12 @@ run "one_server_per_platform_plus_default" {
     error_message = "the default server belongs to the first platform"
   }
   assert {
-    condition     = output.openapi.components.securitySchemes.api_key.name == "x-api-key" && output.openapi.security == [{ api_key = [] }]
+    condition     = output.openapi.components.securitySchemes.api_key.name == "x-api-key" && jsonencode(output.openapi.security) == jsonencode([{ api_key = [] }])
     error_message = "every operation needs the x-api-key header"
+  }
+  assert {
+    condition     = !contains(keys(output.openapi.components.securitySchemes), "bearer")
+    error_message = "without bearer = true, the document shows only the x-api-key scheme"
   }
 }
 
@@ -91,5 +95,18 @@ run "no_platforms_one_server" {
   assert {
     condition     = keys(output.openapi.paths) == ["/v1/audio/speech", "/v1/audio/voices"]
     error_message = "without platforms every gateway path is a route"
+  }
+}
+
+run "bearer_is_an_alternative" {
+  command = plan
+
+  variables {
+    bearer = true
+  }
+
+  assert {
+    condition     = jsonencode(output.openapi.security) == jsonencode([{ api_key = [] }, { bearer = [] }]) && output.openapi.components.securitySchemes.bearer.scheme == "bearer"
+    error_message = "with bearer = true, x-api-key or Authorization: Bearer (either one)"
   }
 }
