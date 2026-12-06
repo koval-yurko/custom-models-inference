@@ -112,3 +112,26 @@ class AppTest(unittest.TestCase):
                 bad = {"input": [{"type": "audio", "data": B64}],
                        "generation_config": {"transcription_config": {"language_codes": ["xx"]}}}
                 self.assertEqual(c.post("/v1beta/interactions", json=bad).status_code, 400)
+
+    def test_openai_transcriptions_through_the_stt_a_app(self):
+        m = FakeModels()
+        app = app_main.create_app(lambda: m, "B", run=pipeline.transcribe, languages=WHISPER_LANGS)
+        with mock.patch.object(pipeline, "decode", return_value=(np.zeros(10 * SR, np.float32), SR)):
+            with TestClient(app) as c:
+                for _ in range(100):
+                    if c.get("/health").status_code == 200:
+                        break
+                    time.sleep(0.05)
+                files = {"file": ("a.flac", b"audio", "audio/flac")}
+                r = c.post("/v1/audio/transcriptions", files=files,
+                           data={"model": "whisper", "language": "pl", "response_format": "verbose_json"})
+                self.assertEqual(r.status_code, 200, r.text)
+                out = r.json()
+                self.assertEqual([(s["start"], s["end"], s["text"]) for s in out["segments"]],
+                                 [(0.0, 1.0, "Hello there."), (6.0, 6.4, "Hi.")])
+                self.assertEqual((out["language"], out["text"]), ("pl", "Hello there. Hi."))
+                self.assertEqual(m.asr_calls, [("pl", False)])
+                self.assertEqual(m.diarize_calls, 0)
+                r = c.post("/v1/audio/transcriptions", files=files, data={"language": "xx"})
+                self.assertEqual(r.status_code, 400)
+

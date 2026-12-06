@@ -41,7 +41,7 @@ run "vertex_invoke_routes" {
   command = apply
 
   assert {
-    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.1.0"
+    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.1.1"
     error_message = "the image must come from the models repo with the image_tag"
   }
   assert {
@@ -66,8 +66,8 @@ run "platforms_and_modal" {
   command = apply
 
   assert {
-    condition     = tolist(output.platforms) == tolist(["modal", "vertex"])
-    error_message = "modal and vertex serve; runpod has serve: false"
+    condition     = tolist(output.platforms) == tolist(["modal"])
+    error_message = "only modal serves; vertex and runpod have serve: false"
   }
   assert {
     condition     = output.modal.command == ["python3", "-m", "whisper_engine.main"] && output.modal.volume == "stt-a-weights" && output.modal.hf_repos == {}
@@ -91,7 +91,7 @@ run "own_ui_page" {
     error_message = "STT-B has its own STT tab: every run uses stt-b, and Wake up calls the STT-B /health"
   }
   assert {
-    condition     = [for p in output.ui.platforms : p.id] == ["modal", "vertex"]
+    condition     = [for p in output.ui.platforms : p.id] == ["modal"]
     error_message = "the platform picker lists the STT-B platforms that serve"
   }
   assert {
@@ -104,7 +104,7 @@ run "api_docs" {
   command = apply
 
   assert {
-    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal", "vertex"]
+    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1/audio/transcriptions", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
     error_message = "the Swagger UI document has the GPU routes, the wake route and every STT API path, and 1 server per serving platform plus the default"
   }
 }

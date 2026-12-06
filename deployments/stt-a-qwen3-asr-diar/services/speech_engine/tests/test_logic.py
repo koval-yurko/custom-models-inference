@@ -4,8 +4,8 @@ from pathlib import Path
 
 from speech_engine.logic import (
     ALIGNER_LANGS, LANGS, WEIGHTS_COPY_ROOT, BadRequest, Job, Turn, Word, build_response, check_duration,
-    error_body, estimate_words, fmt_offset, label_speakers, longest_clip, make_turns, parse_request,
-    predict_to_interactions,
+    error_body, estimate_words, fmt_offset, label_speakers, longest_clip, make_segments, make_turns, openai_error,
+    openai_job, parse_request, predict_to_interactions, to_verbose_json,
     weights_root,
 )
 
@@ -230,3 +230,80 @@ class VadLanguagesPredictTest(unittest.TestCase):
                 predict_to_interactions(b)
         with self.assertRaises(BadRequest):  # the allow-list still applies
             parse_request(predict_to_interactions({"instances": [{"audio_uri": "gs://other/x"}]}), "B")
+
+
+def gemini(words, language="en", seconds=10.0):
+    """A Gemini answer with word_info annotations: words are (text, start, end) or (text, start, end, speaker)."""
+    notes = [{"type": "word_info", "text": w[0], **({"speaker": w[3]} if len(w) > 3 else {}),
+              "start_offset": fmt_offset(w[1]), "end_offset": fmt_offset(w[2])} for w in words]
+    content = {"type": "text", "text": " ".join(w[0] for w in words), **({"annotations": notes} if notes else {})}
+    return {"steps": [{"type": "model_output", "content": [content]}], "language": language, "audio_seconds": seconds}
+
+
+class OpenAITranscriptionsTest(unittest.TestCase):
+    def test_job_defaults(self):
+        job, opts = openai_job({"model": "x"}, [], b"RIFF")
+        self.assertEqual((job.data, job.uri, job.language, job.diarize, job.words), (b"RIFF", None, None, False, True))
+        self.assertEqual(opts, {"verbose": False, "words": False})
+
+    def test_job_fields(self):
+        job, opts = openai_job({"language": "de", "response_format": "verbose_json", "diarize": "True",
+                                "temperature": "0", "prompt": "x"}, ["segment", "word"], b"RIFF")
+        self.assertEqual((job.language, job.diarize), ("German", True))
+        self.assertEqual(opts, {"verbose": True, "words": True})
+        job, _ = openai_job({"language": "pl"}, [], b"RIFF", languages=frozenset({"pl"}))  # STT-B: the base code
+        self.assertEqual(job.language, "pl")
+
+    def test_job_bad_requests(self):
+        for fields, grans, data in (({}, [], None), ({}, [], b""), ({"language": "xx"}, [], b"a"),
+                                    ({"response_format": "srt"}, [], b"a"), ({}, ["char"], b"a"),
+                                    ({"diarize": "yes"}, [], b"a"), ({}, [], b"a" * (25 * 1024 * 1024 + 1))):
+            with self.assertRaises(BadRequest, msg=(fields, grans)):
+                openai_job(fields, grans, data)
+
+    def test_segments_cut_at_pause_sentence_speaker_and_length(self):
+        segs = make_segments([("Hi", 0.0, 0.3, None), ("all", 0.4, 0.6, None),  # pause of 1 s next
+                              ("One", 1.6, 1.9, None), ("two.", 2.0, 3.8, None),  # sentence end after 2.2 s
+                              ("Three", 3.9, 4.2, None)])
+        self.assertEqual([(s["start"], s["end"], s["text"]) for s in segs],
+                         [(0.0, 0.6, "Hi all"), (1.6, 3.8, "One two."), (3.9, 4.2, "Three")])
+        self.assertEqual([s["id"] for s in segs], [0, 1, 2])
+        self.assertNotIn("speaker", segs[0])
+        short = make_segments([("Yes.", 0.0, 0.5, None), ("And", 0.6, 0.9, None)])  # a short sentence stays joined
+        self.assertEqual(len(short), 1)
+        spk = make_segments([("a", 0.0, 0.2, "spk_1"), ("b", 0.3, 0.5, "spk_2")])
+        self.assertEqual([s["speaker"] for s in spk], ["spk_1", "spk_2"])
+        long = make_segments([(f"w{i}", i * 0.5, i * 0.5 + 0.4, None) for i in range(100)])  # 50 s, no pause
+        self.assertEqual([s["start"] for s in long], [0.0, 30.0])
+        self.assertTrue(all(s["end"] - s["start"] <= 30 for s in long))
+
+    def test_verbose_json(self):
+        out = to_verbose_json(gemini([("Hello", 0.0, 0.4), ("there.", 0.5, 0.9), ("Bye", 3.0, 3.2)]),
+                              {"verbose": True, "words": True})
+        self.assertEqual(out["text"], "Hello there. Bye")
+        self.assertEqual((out["task"], out["language"], out["duration"]), ("transcribe", "en", 10.0))
+        self.assertEqual([(s["start"], s["end"], s["text"]) for s in out["segments"]],
+                         [(0.0, 0.9, "Hello there."), (3.0, 3.2, "Bye")])
+        self.assertEqual(out["words"][1], {"word": "there.", "start": 0.5, "end": 0.9})
+        self.assertNotIn("words", to_verbose_json(gemini([("a", 0, 1)]), {"verbose": True, "words": False}))
+
+    def test_punctuation_from_output_text(self):
+        # The STT-A aligner words have no punctuation; output_text has it (turns joined with a new line).
+        answer = {**gemini([("Hello", 0.0, 0.4), ("there", 0.5, 2.5), ("Bye", 2.6, 3.0)]), "output_text": "Hello there.\nBye!"}
+        out = to_verbose_json(answer, {"verbose": True, "words": False})
+        self.assertEqual([s["text"] for s in out["segments"]], ["Hello there.", "Bye!"])  # cut at the sentence end
+        answer["output_text"] = "Hello there, dear Bob."  # another word count: keep the aligner words
+        self.assertEqual(to_verbose_json(answer, {"verbose": False, "words": False})["text"], "Hello there Bye")
+
+    def test_json_silence_and_no_space_languages(self):
+        self.assertEqual(to_verbose_json(gemini([("a", 0, 1)]), {"verbose": False, "words": False}), {"text": "a"})
+        out = to_verbose_json(gemini([]), {"verbose": True, "words": False})  # "Test connection": 1 s of silence
+        self.assertEqual((out["segments"], out["text"]), ([], ""))
+        out = to_verbose_json(gemini([("你", 0, 0.2), ("好", 0.2, 0.4)], language="zh"), {"verbose": True, "words": False})
+        self.assertEqual(out["text"], "你好")
+
+    def test_openai_error(self):
+        self.assertEqual(openai_error("bad")["error"], {"message": "bad", "type": "invalid_request_error", "param": None,
+                                                        "code": None})
+        self.assertEqual(openai_error("x", 503)["error"]["type"], "server_error")
+

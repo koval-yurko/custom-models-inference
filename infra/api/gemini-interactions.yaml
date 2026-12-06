@@ -170,6 +170,8 @@ components:
         status: { type: string, example: completed }
         model: { type: string }
         output_text: { type: string, description: The whole transcript, 1 line per speaker turn. }
+        language: { type: string, description: ISO code of the given or detected language ("" when unknown)., example: en }
+        audio_seconds: { type: number, description: Audio length in seconds., example: 600.0 }
         steps:
           type: array
           items:

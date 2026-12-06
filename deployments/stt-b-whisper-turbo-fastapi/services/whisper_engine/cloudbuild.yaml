@@ -2,11 +2,11 @@
 # deployments/, because the image also holds the STT-A package speech_engine (deployments/.gcloudignore keeps it small):
 #   gcloud builds submit deployments \
 #     --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
-#     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.0 --region=$GCP_REGION
+#     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.1 --region=$GCP_REGION
 # _TAG must match var.image_tag in ../../variables.tf.
 substitutions:
   _REGION: us-central1
-  _TAG: 0.1.0
+  _TAG: 0.1.1
   _IMAGE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/models/stt-b-whisper-turbo-fastapi:${_TAG}
 
 steps:

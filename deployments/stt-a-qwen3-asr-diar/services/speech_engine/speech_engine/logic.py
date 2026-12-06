@@ -315,3 +315,99 @@ def build_response(turns: list[Turn], texts: list[str], words: list[list[Word]],
 def error_body(message: str, code: int = 400) -> dict:
     status = {400: "INVALID_ARGUMENT", 503: "UNAVAILABLE"}.get(code, "INTERNAL")
     return {"error": {"code": code, "message": message, "status": status}}
+
+
+# OpenAI POST /v1/audio/transcriptions (Meetily batch STT): a thin wrapper over the Gemini answer.
+# Spec: docs/specs/2026-12-06-stt-openai-transcriptions-design.md.
+MAX_UPLOAD = 25 * 1024 * 1024  # the OpenAI limit; 10 min of 16 kHz 16-bit mono WAV is 19.2 MB
+SEG_PAUSE, SEG_SENTENCE, SEG_MAX = 0.8, 2.0, 30.0  # seconds: pause cut, shortest sentence segment, longest segment
+SENTENCE_END = (".", "?", "!", "。", "？", "！")
+NO_SPACE = frozenset({"zh", "ja", "yue", "th"})  # languages written without spaces between words
+LANG_CODES: dict[str, str] = {}  # STT-A language name -> its first code in LANGS ("English" -> "en")
+for _code, _name in LANGS.items():
+    LANG_CODES.setdefault(_name, _code)
+
+
+def _flag(value, name: str) -> bool:
+    if value is None or value == "":
+        return False
+    if str(value).lower() not in ("true", "false"):
+        raise BadRequest(f"{name} must be true or false")
+    return str(value).lower() == "true"
+
+
+def openai_job(fields: dict, grans: list, data: bytes | None, languages=None) -> tuple[Job, dict]:
+    """Form fields of an OpenAI transcription request -> (Job, options for to_verbose_json).
+    The language check is the one of language_codes. model, prompt and temperature are accepted and ignored."""
+    if not data:
+        raise BadRequest("file is required")
+    if len(data) > MAX_UPLOAD:
+        raise BadRequest(f"file is larger than {MAX_UPLOAD} bytes")
+    fmt = fields.get("response_format") or "json"
+    if fmt not in ("json", "verbose_json"):
+        raise BadRequest(f"response_format {fmt!r} is not supported; use json or verbose_json")
+    grans = grans or ["segment"]
+    if any(g not in ("segment", "word") for g in grans):
+        raise BadRequest("timestamp_granularities must be segment or word")
+    lang = fields.get("language") or None
+    job = Job(data=data, uri=None, language=_language([lang] if lang else None, languages),
+              diarize=_flag(fields.get("diarize"), "diarize"), words=True)
+    return job, {"verbose": fmt == "verbose_json", "words": "word" in grans}
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"\W", "", word.lower())
+
+
+def _seconds(offset: str) -> float:
+    return float(offset.removesuffix("s"))
+
+
+def make_segments(words: list[tuple[str, float, float, str | None]], joiner: str = " ") -> list[dict]:
+    """Words (text, start, end, speaker) -> OpenAI segments. A new segment starts at a speaker change, a pause of
+    SEG_PAUSE s, a sentence end after SEG_SENTENCE s, or before it grows past SEG_MAX s. The OpenAI fields that the
+    engines do not have get neutral values, so strict clients parse the answer."""
+    groups: list[list] = []
+    for w in words:
+        cur = groups[-1] if groups else None
+        if cur is None or w[3] != cur[-1][3] or w[1] - cur[-1][2] >= SEG_PAUSE or w[2] - cur[0][1] > SEG_MAX \
+                or (cur[-1][0].endswith(SENTENCE_END) and cur[-1][2] - cur[0][1] >= SEG_SENTENCE):
+            groups.append([w])
+        else:
+            cur.append(w)
+    out = []
+    for i, g in enumerate(groups):
+        seg = {"id": i, "seek": 0, "start": round(g[0][1], 3), "end": round(g[-1][2], 3),
+               "text": joiner.join(w[0] for w in g), "tokens": [], "temperature": 0.0, "avg_logprob": 0.0,
+               "compression_ratio": 0.0, "no_speech_prob": 0.0}
+        if g[0][3] is not None:
+            seg["speaker"] = g[0][3]
+        out.append(seg)
+    return out
+
+
+def to_verbose_json(answer: dict, opts: dict) -> dict:
+    """Gemini answer (word_info annotations) -> OpenAI json or verbose_json."""
+    notes = answer["steps"][0]["content"][0].get("annotations", [])
+    words = [(n["text"], _seconds(n["start_offset"]), _seconds(n["end_offset"]), n.get("speaker")) for n in notes]
+    # The STT-A aligner drops punctuation; output_text keeps it. With 1 token per word, take the token where it is the
+    # same word, so segments end at sentences and keep their punctuation. Whisper words already have it (a no-op).
+    tokens = answer.get("output_text", "").split()
+    if len(tokens) == len(words):
+        words = [(t if _bare(t) == _bare(w[0]) else w[0], *w[1:]) for t, w in zip(tokens, words)]
+    language = answer.get("language") or ""
+    joiner = "" if language.split("-")[0] in NO_SPACE else " "
+    segments = make_segments(words, joiner)
+    text = joiner.join(s["text"] for s in segments)
+    if not opts["verbose"]:
+        return {"text": text}
+    out = {"task": "transcribe", "language": language, "duration": answer.get("audio_seconds", 0.0), "text": text,
+           "segments": segments}
+    if opts["words"]:
+        out["words"] = [{"word": w[0], "start": round(w[1], 3), "end": round(w[2], 3)} for w in words]
+    return out
+
+
+def openai_error(message: str, code: int = 400) -> dict:
+    kind = "invalid_request_error" if code < 500 else "server_error"
+    return {"error": {"message": message, "type": kind, "param": None, "code": None}}

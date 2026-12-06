@@ -1,10 +1,10 @@
-# STT-B: Whisper large-v3-turbo with speakers, on Modal and Vertex AI
+# STT-B: Whisper large-v3-turbo with speakers, on Modal
 
 Speech to text with a speaker for each word: faster-whisper (Whisper large-v3-turbo, `float16`) and Pyannote `speaker-diarization-community-1` in 1 own FastAPI image on 1 L4. Design: [`docs/specs/2026-11-28-stt-b-design.md`](../../docs/specs/2026-11-28-stt-b-design.md). Plan: [`docs/specs/2026-11-28-stt-b-plan.md`](../../docs/specs/2026-11-28-stt-b-plan.md). Research: [`docs/research/13-stt-b-whisper-turbo.md`](../../docs/research/13-stt-b-whisper-turbo.md).
 
 - Pipeline: Whisper transcribes the whole file with word times (optional VAD). Pyannote finds the speaker turns. Each word gets the speaker of the turn with the most overlap. Speakers per word work in all 99 Whisper languages. The speaker library of STT-A (`known_speakers`, `num_speakers`) works too: the STT-A code names the Pyannote clusters before the join.
 - The image holds the STT-A package `speech_engine` too. STT-B uses its request checks, the audio URI allow-list, the answer shape and the HTTP app (`create_app`). So both models answer the same contract.
-- Platforms (`deploy.yaml`): `modal` (serve, the default) and `vertex` (serve). `runpod` has `serve: false` (a template only, no volume). All scale to 0: max 1 replica, idle time 300 s.
+- Platforms (`deploy.yaml`): only `modal` serves. `vertex` has `serve: false` since 2026-12-06 (the endpoint stays, no model is deployed). `runpod` has `serve: false` (a template only, no volume). All scale to 0: max 1 replica, idle time 300 s.
 - Weights: Whisper is in the image (`/opt/whisper`, `dropbox-dash/faster-whisper-large-v3-turbo` at a pinned commit, MIT). Pyannote is the STT-A copy: `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote/` on Vertex AI (`AIP_STORAGE_URI`), the Modal Volume `stt-a-weights` on Modal.
 - Clients: the STT tab of the test UI and the STT-A STT API service (`transcribe` with `"model": "stt-b"`), so the files, versions, scores and the compare page are shared with STT-A. STT-B has no own UI tab. Its own gateway `stt-b-whisper-turbo-fastapi` is for direct calls and the `/predict` example.
 
@@ -21,12 +21,13 @@ deployments/stt-b-whisper-turbo-fastapi/
     tests/, Dockerfile, cloudbuild.yaml, requirements.txt
 ```
 
-Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI.
+Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI.
 
 | Route | Body | Answer |
 |---|---|---|
 | `GET /health` (private) | - | `200` when the models are loaded, `503` while they load |
 | `POST /v1beta/interactions` | The STT-A body (Gemini Interactions). Extra: `transcription_config.vad` (bool) | `output_text`, `word_info` annotations with `speaker`, `language`, `audio_seconds`, `timings` (`decode`, `asr`, `diarize`, `join` in seconds), `setup` |
+| `POST /v1/audio/transcriptions` | OpenAI multipart form: `file` (at most 25 MB), `model`, `language`?, `response_format` (`json` or `verbose_json`), `timestamp_granularities[]`?, `diarize`? (extension) | `text`, `language` (Whisper code), `duration`, `segments[]` (`start`, `end`, `text`; `speaker` with `diarize=true`) |
 | `POST /predict` | `{"instances": [{"audio_uri": "gs://<project_id>-stt-audio/...", "language"?: "en"}], "parameters": {"diarization"?: true, "vad"?: false, "word_timestamps"?: true}}` | `{"predictions": [<the /v1beta/interactions answer>]}` |
 
 Limits: 1 instance per request, 30 minutes of audio, 8 speakers. `audio_uri` and `file_uri` must be in the bucket `<project_id>-stt-audio` (`gs://` or a signed `https://storage.googleapis.com/` URL). A `gs://` path works only on Vertex AI: Modal and Runpod have no GCP credentials, so they need a signed URL.
@@ -47,7 +48,7 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ```sh
    gcloud builds submit deployments \
      --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.0 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.1 --region=$GCP_REGION
    ```
    The build fails early when CTranslate2 cannot find a CUDA or cuDNN library (Dockerfile, `ldd` check).
 3. Check, then apply.
@@ -55,10 +56,9 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ./scripts/check.py deployments/stt-b-whisper-turbo-fastapi
    cd deployments/stt-b-whisper-turbo-fastapi && terraform init && terraform apply && cd ../..
    ```
-4. Deploy the Modal app and the Vertex AI model (up to 45 minutes on Vertex AI).
+4. Deploy the Modal app. To serve on Vertex AI again, set `serve: true` for `vertex` in `deploy.yaml`, apply, then run `./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform vertex` (up to 45 minutes).
    ```sh
    ./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform modal
-   ./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform vertex
    ```
 5. Connect STT-B to the STT-A files flow: set `models: [stt-b]` in `deployments/stt-a-qwen3-asr-diar/deploy.yaml`, then follow the STT-A README, "Update an existing deployment" (engine image `0.2.8`, STT API image `0.6.1`). Apply STT-A before STT-B: the STT-B gateway routes the files paths to the STT-A STT API service. Then `./scripts/ui-deploy.py`.
 
@@ -68,20 +68,13 @@ STT-B has its own tab "STT-B Whisper turbo + speakers" (`output "ui"`). It uses 
 
 ## Test
 
-A GPU call starts a replica: Modal L4 about $0.80 per hour, Vertex AI `g2-standard-8` with an L4 about $1 per hour. A replica stops 300 s after the last call.
-
-Vertex AI, with a `gs://` path:
-
-```sh
-KEY=$(cd infra/core && direnv exec . terraform output -raw api_key)
-GW=$(cd deployments/stt-b-whisper-turbo-fastapi && direnv exec . terraform output -raw gateway_url)
-curl -sS -X POST "$GW/vertex/predict" -H "x-api-key: $KEY" -H "Content-Type: application/json" \
-  -d '{"instances": [{"audio_uri": "gs://'$GCP_PROJECT_ID'-stt-audio/files/<file id>/audio"}], "parameters": {"vad": true}}'
-```
+A GPU call starts a replica: Modal L4 about $0.80 per hour. A replica stops 300 s after the last call.
 
 Modal, with a signed URL from the STT-A STT API (it lasts 900 s):
 
 ```sh
+KEY=$(cd infra/core && direnv exec . terraform output -raw api_key)
+GW=$(cd deployments/stt-b-whisper-turbo-fastapi && direnv exec . terraform output -raw gateway_url)
 GWA=$(cd deployments/stt-a-qwen3-asr-diar && direnv exec . terraform output -raw gateway_url)
 URL=$(curl -sS "$GWA/v1beta/files/<file id>/audio" -H "x-api-key: $KEY" | python3 -c "import json,sys; print(json.load(sys.stdin)['url'])")
 curl -sS -X POST "$GW/modal/predict" -H "x-api-key: $KEY" -H "Content-Type: application/json" \
@@ -89,6 +82,24 @@ curl -sS -X POST "$GW/modal/predict" -H "x-api-key: $KEY" -H "Content-Type: appl
 ```
 
 Expected: `predictions[0].output_text`, and `word_info` annotations with `speaker` (`spk_1`, `spk_2`). A `429` means a cold start: retry after 30 s.
+
+OpenAI file transcription (`POST /v1/audio/transcriptions`, the Meetily batch STT contract): a multipart form, Bearer key, segments with times. Wake the model first: a cold start takes longer than the 120 s that Meetily waits. A 10-minute 16 kHz mono WAV is 19.2 MB (the limit is 25 MB). Add `-F diarize=true` for a `speaker` on each segment.
+
+```sh
+ffmpeg -y -loglevel error -i /tmp/two.wav -ar 16000 -ac 1 /tmp/two-16k.wav
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "$GW/modal/health" -H "x-api-key: $KEY")" = 200 ]; do sleep 30; done
+curl -sS "$GW/modal/v1/audio/transcriptions" -H "Authorization: Bearer $KEY" -F file=@/tmp/two-16k.wav \
+  -F model=whisper-turbo -F response_format=verbose_json -F 'timestamp_granularities[]=segment' | python3 -m json.tool | head -30
+GW=$GW KEY=$KEY uv run --with openai python - <<'PY'
+import os, openai
+c = openai.OpenAI(api_key=os.environ["KEY"], base_url=os.environ["GW"] + "/modal/v1", timeout=300)
+r = c.audio.transcriptions.create(model="whisper-turbo", file=open("/tmp/two-16k.wav", "rb"),
+                                  response_format="verbose_json", timestamp_granularities=["segment"])
+print(r.language, r.duration, [(s.start, s.end, s.text) for s in r.segments])
+PY
+```
+
+Expected: `200`, `language`, `duration`, `text` and `segments[]` with `start`, `end` and `text` in seconds from the file start. A bad `language` (for example `xx`) or a file that does not decode gives `400` with an OpenAI error body. Contract: `infra/api/openai-transcriptions.yaml`.
 
 The files flow: `POST $GW/modal/v1beta/files/<file id>/transcribe` (or `$GWA`) with `{"diarization": true, "model": "stt-b"}` (STT-A README, "Test").
 
@@ -113,6 +124,17 @@ Scores through the files flow (STT API `transcribe`, Modal, the speaker library 
 |---|---|---|---|---|---|
 | STT-B (Whisper turbo + Pyannote) | 10.6 % | 13.4 % | 9.9 % | 4 | 70 s |
 | STT-A (Qwen3-ASR + aligner + Pyannote) | 11.9 % | 13.2 % | 15.0 % | 4 | 200 s (with a cold start) |
+
+OpenAI `POST /v1/audio/transcriptions` through the gateway (`/modal/v1`, openai SDK 2026-12-06, image `0.1.1`, L4, no speakers). The test file: 600 s of 16 kHz mono WAV (19.2 MB, 2 macOS `say` voices, English).
+
+| Call | Time | Result |
+|---|---|---|
+| `GET /modal/health` (wake) | 22 s | `200` |
+| 1 s of silence | 1.9 s | `segments: []`, `text: ""` |
+| 10 min WAV, warm (2 runs, upload included) | 39.3 s, 41.0 s | 150 segments of 2.0 to 5.8 s, `language: en`, `duration: 600.0` |
+| `language=xx` | at once | `400`, `invalid_request_error` |
+
+The warm time stays far below the 120 s that Meetily waits for 1 part.
 
 ## Destroy
 

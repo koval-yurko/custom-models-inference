@@ -278,13 +278,14 @@ class Redirect(unittest.TestCase):
 
 class FakeHops:
     """Like FakeUpstream, but each connection takes the next answer of answers and logs (method, netloc, path, headers)."""
-    answers, log = [], []
+    answers, log, bodies = [], [], []
 
     def __init__(self, netloc, timeout=None):
         self.netloc, self.timeout = netloc, timeout
 
     def request(self, method, path, body=None, headers=None):
         FakeHops.log.append((method, self.netloc, path, headers, self.timeout))
+        FakeHops.bodies.append(body)
 
     def getresponse(self):
         import io
@@ -301,19 +302,19 @@ class FakeHops:
 
 
 class ModalHops(unittest.TestCase):
-    def call(self, answers, cold_wait=5):
+    def call(self, answers, cold_wait=5, path="/modal/v1beta/interactions", body=b"{}", ctype="application/json"):
         import http.client, os, threading
         from http.server import ThreadingHTTPServer
         from unittest import mock
         cp.TARGETS, cp.DEFAULT, cp.TIMEOUT, cp.COLD_WAIT, cp.WARM_SECONDS = T, "vertex", 5, cold_wait, 300
-        FakeHops.answers, FakeHops.log = list(answers), []
+        FakeHops.answers, FakeHops.log, FakeHops.bodies = list(answers), [], []
         cp._ok.clear()
         srv = ThreadingHTTPServer(("127.0.0.1", 0), cp.H)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             with mock.patch.object(cp.http.client, "HTTPSConnection", FakeHops), mock.patch.dict(os.environ, {"MODAL_API_KEY": "k"}):
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
-                c.request("POST", "/modal/v1beta/interactions", b"{}", {"Content-Type": "application/json", "x-api-key": "k1"})
+                c.request("POST", path, body, {"Content-Type": ctype, "x-api-key": "k1"})
                 r = c.getresponse()
                 return r.status, r.getheader("Retry-After"), r.getheader("Access-Control-Allow-Origin"), r.read()
         finally:
@@ -339,10 +340,25 @@ class ModalHops(unittest.TestCase):
         self.assertEqual(status, 303)  # MAX_HOPS redirects followed; the last 303 goes back as is
 
 
+    def test_multipart_body_and_content_type_pass_unchanged(self):
+        # OpenAI /v1/audio/transcriptions: the engine reads the form only with the client boundary.
+        body = b'--b1\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n\r\nRIFF\x00\xff\r\n--b1--\r\n'
+        status, *_ = self.call([(200, [("Content-Type", "application/json")], b"{}")], path="/modal/v1/audio/transcriptions",
+                               body=body, ctype="multipart/form-data; boundary=b1")
+        self.assertEqual(status, 200)
+        self.assertEqual(FakeHops.log[0][2], "/v1/audio/transcriptions")
+        self.assertEqual(FakeHops.log[0][3]["Content-Type"], "multipart/form-data; boundary=b1")
+        self.assertEqual(FakeHops.bodies[0], body)
+
 class Headers(unittest.TestCase):
     def test_post_always_sends_json(self):
         # As before the multi-target change: a client without a JSON Content-Type still reaches the model as JSON.
         self.assertEqual(cp.upstream_headers("POST", "Bearer k"), {"Authorization": "Bearer k", "Content-Type": "application/json"})
+
+    def test_post_keeps_client_content_type(self):
+        # A multipart body (OpenAI /v1/audio/transcriptions) is useless without its boundary.
+        ct = "multipart/form-data; boundary=abc"
+        self.assertEqual(cp.upstream_headers("POST", "Bearer k", ct), {"Authorization": "Bearer k", "Content-Type": ct})
 
     def test_get_has_no_content_type(self):
         self.assertEqual(cp.upstream_headers("GET", "Bearer k"), {"Authorization": "Bearer k"})

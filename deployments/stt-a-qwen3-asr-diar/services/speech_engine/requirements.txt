@@ -8,3 +8,6 @@ pyannote.audio==4.1.1
 torchcodec==0.8.1
 soundfile==0.14.0
 google-cloud-storage==3.17.1
+# FastAPI reads the multipart form of POST /v1/audio/transcriptions with it (request.form()). Not pinned: the vLLM base
+# image may already have a version that matches its starlette; pip then keeps it.
+python-multipart>=0.0.18

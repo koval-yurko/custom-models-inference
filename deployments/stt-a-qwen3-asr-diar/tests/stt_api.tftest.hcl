@@ -57,7 +57,7 @@ run "stt_api_service" {
     condition = local.stt_api_env == {
       AUDIO_BUCKET = "p-stt-audio"
       SA_EMAIL     = module.stt_api.service_account_email
-      IMAGE_TAG    = "0.2.8"
+      IMAGE_TAG    = "0.2.9"
       TARGET       = module.model.proxy_url
       PLATFORMS    = join(",", module.model.serving_platforms) # the platforms that serve in deploy.yaml
       DIARIZATION  = "pyannote/speaker-diarization-community-1"

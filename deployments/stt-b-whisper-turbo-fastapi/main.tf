@@ -82,7 +82,7 @@ module "model" {
   api_docs = {
     title       = "STT-B Whisper turbo + speakers"
     description = "Whisper large-v3-turbo (faster-whisper, word timestamps) and Pyannote community-1 speaker diarization. The same contract as STT-A."
-    contracts   = ["gemini-interactions", "stt-files"]
+    contracts   = ["gemini-interactions", "openai-transcriptions", "stt-files"]
   }
 
   spec = {
@@ -101,7 +101,8 @@ module "model" {
     }
     port         = 8080
     health_route = "/health"
-    routes       = ["/v1beta/interactions", "/predict"]
+    # /v1/audio/transcriptions: the OpenAI wrapper for Meetily batch STT (speech_engine/main.py).
+    routes       = ["/v1beta/interactions", "/predict", "/v1/audio/transcriptions"]
     gpu          = "L4"
     max_replicas = 1
     idle_seconds = 300

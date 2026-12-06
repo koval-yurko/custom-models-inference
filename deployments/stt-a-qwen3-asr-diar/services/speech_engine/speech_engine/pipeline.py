@@ -16,7 +16,7 @@ import numpy as np
 
 from speech_engine import speakers
 from speech_engine.logic import (
-    ALIGNER_LANGS, LANGS, BadRequest, Job, Turn, Word, build_response, check_duration, estimate_words,
+    ALIGNER_LANGS, LANG_CODES, LANGS, BadRequest, Job, Turn, Word, build_response, check_duration, estimate_words,
     label_speakers, longest_clip, make_turns,
 )
 
@@ -126,7 +126,8 @@ def transcribe(m: Models, job: Job) -> dict:
     segments, clusters = m.diarize(audio, sr, job.num_speakers) if job.diarize else ([], {})
     turns = make_turns(segments, total, job.diarize)
     if not turns:
-        return {**build_response([], [], [], {}, job), "audio_seconds": round(total, 3)}
+        return {**build_response([], [], [], {}, job), "language": LANG_CODES.get(job.language or "", ""),
+                "audio_seconds": round(total, 3)}
     match = _identify(m, job, audio, sr, turns, clusters) if job.diarize and job.known else None
     language = job.language
     if language is None:  # detect 1 time: short turns detect badly
@@ -140,7 +141,9 @@ def transcribe(m: Models, job: Job) -> dict:
                  for t, c, text, (_, lang) in zip(turns, clips, texts, results)]
     else:
         words = [[] for _ in turns]
-    out = {**build_response(turns, texts, words, label_speakers(turns), job), "audio_seconds": round(total, 3)}
+    # language: the ISO code of the given or detected language ("" when unknown), as STT-B sends the Whisper code.
+    out = {**build_response(turns, texts, words, label_speakers(turns), job), "language": LANG_CODES.get(language or "", ""),
+           "audio_seconds": round(total, 3)}
     if match is not None:
         # The cluster ids of Pyannote become the labels of the answer, so the numbers can be read next to the transcript.
         labels = label_speakers(turns)

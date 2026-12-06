@@ -53,9 +53,10 @@ def pick(path, targets, default):
     return default, path
 
 
-def upstream_headers(method, authorization):
-    # A POST always goes upstream as JSON, also when the client sent no or another Content-Type (as before).
-    return {"Authorization": authorization, **({"Content-Type": "application/json"} if method == "POST" else {})}
+def upstream_headers(method, authorization, content_type=""):
+    # A POST keeps the client Content-Type (a multipart body needs its boundary, OpenAI /v1/audio/transcriptions).
+    # Without one it goes upstream as JSON (as before).
+    return {"Authorization": authorization, **({"Content-Type": content_type or "application/json"} if method == "POST" else {})}
 
 
 def upstream_url(target, rest):
@@ -178,7 +179,7 @@ class H(BaseHTTPRequestHandler):
                 return self.wake(t, rest)
             url = upstream_url(t, rest)
             u = urlsplit(url)
-            headers = upstream_headers(method, auth_header(t["auth"], os.environ, token))
+            headers = upstream_headers(method, auth_header(t["auth"], os.environ, token), self.headers.get("Content-Type"))
             cold = t["auth"] != "google"
             conn = http.client.HTTPSConnection(u.netloc, timeout=COLD_WAIT if cold else TIMEOUT)
             start = time.time()

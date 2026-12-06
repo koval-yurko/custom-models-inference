@@ -32,9 +32,10 @@ def py_tests(d):
     """(folder, test modules) of a root. A test that needs FastAPI is skipped when it is not installed."""
     for folder in [d, d / "image", *sorted(d.glob("services/*"))]:
         mods = [f"tests.{p.stem}" for p in sorted(folder.glob("tests/test_*.py"))]
-        if "tests.test_main" in mods and not importlib.util.find_spec("fastapi"):
-            print(f"  note {name(folder)}/tests/test_main.py skipped: fastapi is not installed"
-                  " (run it with: uv run --with fastapi --with httpx --with numpy python -m unittest tests.test_main)")
+        if "tests.test_main" in mods and not (importlib.util.find_spec("fastapi") and importlib.util.find_spec("python_multipart")):
+            print(f"  note {name(folder)}/tests/test_main.py skipped: fastapi or python-multipart is not installed"
+                  " (run it with: uv run --with fastapi --with httpx --with numpy --with python-multipart"
+                  " python -m unittest tests.test_main)")
             mods = [m for m in mods if m != "tests.test_main"]
         if "tests.test_speakers" in mods and not importlib.util.find_spec("numpy"):
             print(f"  note {name(folder)}/tests/test_speakers.py skipped: numpy is not installed"

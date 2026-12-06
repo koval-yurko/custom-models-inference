@@ -46,6 +46,7 @@ The main flow is upload, then transcribe: `stt_api` stores the file and calls `s
 |---|---|---|
 | `GET /health` (private) | - | `200` when the 3 models are loaded. `503` while they load. |
 | `POST /v1beta/interactions` | Gemini Interactions body: 1 audio item (`data` + `mime_type`, or `file_uri` `gs://<project_id>-stt-audio/...`), `transcription_config` with `language_codes` and `mode` | `output_text` and `steps[0].content[0].annotations[]` of type `word_info` (`text`, `speaker`, `start_offset`, `end_offset`) |
+| `POST /v1/audio/transcriptions` | OpenAI multipart form: `file` (at most 25 MB), `model`, `language`?, `response_format` (`json` or `verbose_json`), `timestamp_granularities[]`?, `diarize`? (extension) | `text`, `language`, `duration`, `segments[]` (`start`, `end`, `text`; `speaker` with `diarize=true`). Not on Vertex AI (`:rawPredict` has 1 route) |
 | `POST /v1beta/uploads` | `{"name": "a.mp3", "mime_type": "audio/mpeg", "size_bytes": 123}` | `id`, `upload_url`, `method`, `headers`, `file_uri`, `expires_in` |
 | `GET /v1beta/files` | - | `{"files": [{"id", "name", "mime_type", "size_bytes", "created", "versions", "latest", "reference"}]}`, newest first |
 | `GET /v1beta/files/<id>` | - | `{"file", "versions": [...]}`: version summaries, newest first |
@@ -95,7 +96,7 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
    ```sh
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
      --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.8 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
      --substitutions=_REGION=$GCP_REGION,_TAG=0.6.1 --region=$GCP_REGION
@@ -127,14 +128,14 @@ Use these steps after a code change. Run the commands from the repo root. The sp
    ```sh
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
      --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.8 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
      --substitutions=_REGION=$GCP_REGION,_TAG=0.6.1 --region=$GCP_REGION
    gcloud artifacts docker images list $GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/models --include-tags \
      --filter="package~stt-a-qwen3-asr-diar" --format="table(package,tags)"
    ```
-   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.8` and `stt-a-qwen3-asr-diar-api` with tag `0.6.1`.
+   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.9` and `stt-a-qwen3-asr-diar-api` with tag `0.6.1`.
 2. Undeploy the GPU model. The model upload holds the image tag, so a new image needs a new upload.
    ```sh
    ./scripts/deploy.py undeploy deployments/stt-a-qwen3-asr-diar
@@ -238,6 +239,24 @@ Expected: `200`, the text in `output_text`, and `word_info` items with `spk_1` a
 
 Runpod: the same loop with `$GW/runpod/v1beta/interactions`. Runpod holds the call while a worker starts. When no answer comes in 280 s, the proxy answers `429`, and the loop sends the call again. The answer `setup` shows `"platform": "runpod"` and the GPU name.
 
+OpenAI file transcription (`POST /v1/audio/transcriptions`, the Meetily batch STT contract): a multipart form, Bearer key, segments with times. Wake the model first: a cold start takes longer than the 120 s that Meetily waits. A 10-minute 16 kHz mono WAV is 19.2 MB (the limit is 25 MB). Add `-F diarize=true` for a `speaker` on each segment.
+
+```sh
+ffmpeg -y -loglevel error -i /tmp/two.wav -ar 16000 -ac 1 /tmp/two-16k.wav
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "$GW/modal/health" -H "x-api-key: $KEY")" = 200 ]; do sleep 30; done
+curl -sS "$GW/modal/v1/audio/transcriptions" -H "Authorization: Bearer $KEY" -F file=@/tmp/two-16k.wav \
+  -F model=qwen3-asr -F response_format=verbose_json -F 'timestamp_granularities[]=segment' | python3 -m json.tool | head -30
+GW=$GW KEY=$KEY uv run --with openai python - <<'PY'
+import os, openai
+c = openai.OpenAI(api_key=os.environ["KEY"], base_url=os.environ["GW"] + "/modal/v1", timeout=300)
+r = c.audio.transcriptions.create(model="qwen3-asr", file=open("/tmp/two-16k.wav", "rb"),
+                                  response_format="verbose_json", timestamp_granularities=["segment"])
+print(r.language, r.duration, [(s.start, s.end, s.text) for s in r.segments])
+PY
+```
+
+Expected: `200`, `language`, `duration`, `text` and `segments[]` with `start`, `end` and `text` in seconds from the file start. A bad `language` (for example `xx`) or a file that does not decode gives `400` with an OpenAI error body. Contract: `infra/api/openai-transcriptions.yaml`.
+
 Stored file and transcript history (any size, up to 500 MB). Use this for tests after a change: every run is saved as a version.
 
 ```sh
@@ -265,7 +284,7 @@ curl -s "$GW/v1beta/files/$ID/versions/$V/score" -H "x-api-key: $KEY" | python3 
 curl -s "$GW/v1beta/scores" -H "x-api-key: $KEY" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['setups'], indent=1))"
 ```
 
-Expected: `200` for the `PUT`. The newest version has a `setup` with `image_tag` `0.2.8` and `platform`. The score has `wer`, `cpwer`, `der`, `mapping` (`spk_1` to `Alice`) and `speed`. `scores` has 1 row per setup.
+Expected: `200` for the `PUT`. The newest version has a `setup` with `image_tag` `0.2.9` and `platform`. The score has `wer`, `cpwer`, `der`, `mapping` (`spk_1` to `Alice`) and `speed`. `scores` has 1 row per setup.
 
 Delete a stored file with all its versions and its reference: `curl -s -X DELETE "$GW/v1beta/files/$ID" -H "x-api-key: $KEY"`. Expected: `200` and `{"deleted": "<id>"}`. The same works for `.../versions/$V` and `.../reference`. There is no undo.
 
@@ -307,6 +326,17 @@ Real-time factor (processing time / audio length) through the gateway, warm:
 | 2026-11-21 | `two.wav`, 12.6 s, macOS `say` voices | English (auto) | 2 | 8.4 s (first request after the deploy) | 0.67 |
 | 2026-11-21 | same file | English (`en`) | 2 | 1.0 s (warm) | 0.08 |
 
+OpenAI `POST /v1/audio/transcriptions` through the gateway (`/modal/v1`, openai SDK 2026-12-06, image `0.2.9`, no speakers). The test file: 600 s of 16 kHz mono WAV (19.2 MB, 2 macOS `say` voices, English).
+
+| Call | Time | Result |
+|---|---|---|
+| `GET /modal/health` (wake from 0) | 202.9 s | `200` |
+| 1 s of silence | 7.0 s | `segments: []`, `text: ""`, `language: ""` |
+| 10 min WAV, warm (2 runs, upload included) | 22.4 s, 19.7 s | 147 segments of 0.7 to 7.5 s, `language: en`, `duration: 600.0`. The segments keep the sentence punctuation of `output_text` (the aligner words have none) |
+| `language=xx` | at once | `400`, `invalid_request_error` |
+
+The warm time stays far below the 120 s that Meetily waits for 1 part. The cold wake (203 s) is above it, so a client calls `GET /modal/health` first.
+
 ## Check scale to zero
 
 Send no requests for about 15 minutes (idle time 300 s plus the check interval). Then the replica count must be `0`: open the endpoint in the console (Vertex AI > Online prediction > Endpoints) and look at the replica chart. The next call must return `429` first.
@@ -328,6 +358,6 @@ Destroy deletes the Runpod volume and the weights on it. The GCS weights, the im
 
 ```sh
 ./scripts/check.py deployments/stt-a-qwen3-asr-diar        # Terraform + Python unit tests
-cd deployments/stt-a-qwen3-asr-diar/services/speech_engine && uv run --with fastapi --with httpx --with numpy python -m unittest discover -s tests -t .
+cd deployments/stt-a-qwen3-asr-diar/services/speech_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .
 cd deployments/stt-a-qwen3-asr-diar/services/stt_api && python3 -m unittest discover -s tests -t .
 ```

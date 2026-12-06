@@ -38,31 +38,31 @@ run "gateway_requires_api_key" {
     error_message = "every path must need the api_key"
   }
   assert {
-    # The proxy checks the key on its paths (interactions, /health); the gateway checks it on the stt_api paths.
+    # The proxy checks the key on its paths (interactions, transcriptions, /health); the gateway checks it on the stt_api paths.
     condition = alltrue([for path, p in module.model.openapi.paths : alltrue([for m, op in p :
-      m == "options" || length(regexall("/(v1beta/interactions|health)$", path)) > 0 ? op.security == [] : !contains(keys(op), "security")
+      m == "options" || length(regexall("/(v1beta/interactions|v1/audio/transcriptions|health)$", path)) > 0 ? op.security == [] : !contains(keys(op), "security")
     ])])
     error_message = "OPTIONS and the proxy paths have no gateway key check; the stt_api paths keep it"
   }
   assert {
     condition = toset(keys(module.model.openapi.paths)) == toset(flatten([for prefix in concat([""], [for p in module.model.serving_platforms : "/${p}"]) : [
-      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads", "/health"] : "${prefix}${p}"
+      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads", "/v1/audio/transcriptions", "/health"] : "${prefix}${p}"
     ]]))
-    error_message = "the gateway exposes the interactions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml, plus the wake-up route GET /health"
+    error_message = "the gateway exposes the interactions, OpenAI transcriptions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml, plus the wake-up route GET /health"
   }
   assert {
     # The api_docs precondition already fails on an undocumented route; this checks the document itself.
-    condition     = length(output.api_docs.paths) == 17 && keys(output.api_docs.paths["/v1beta/files/{id}/reference"]) == ["delete", "get", "parameters", "put"]
+    condition     = length(output.api_docs.paths) == 18 && keys(output.api_docs.paths["/v1beta/files/{id}/reference"]) == ["delete", "get", "parameters", "put"]
     error_message = "the Swagger UI document has every gateway path once, with its methods and path parameters"
   }
   assert {
     condition = alltrue(flatten([for path, ops in module.model.openapi.paths : [
       for op in values(ops) : op["x-google-backend"].address == module.stt_api.url && op["x-google-backend"].path_translation == "APPEND_PATH_TO_ADDRESS"
-    ] if !endswith(path, "/v1beta/interactions") && !endswith(path, "/health")]))
+    ] if !endswith(path, "/v1beta/interactions") && !endswith(path, "/v1/audio/transcriptions") && !endswith(path, "/health")]))
     error_message = "every operation of the STT API service paths must carry its own backend (API Gateway ignores it on a path)"
   }
   assert {
-    condition = alltrue(flatten([for path in ["/v1beta/interactions", "/modal/v1beta/interactions"] : [
+    condition = alltrue(flatten([for path in ["/v1beta/interactions", "/modal/v1beta/interactions", "/v1/audio/transcriptions", "/modal/v1/audio/transcriptions"] : [
       for op in values(module.model.openapi.paths[path]) : op["x-google-backend"].address == module.model.proxy_url && op["x-google-backend"].deadline == 300
     ]]))
     error_message = "transcription calls go to the CORS proxy with the 300 s deadline"

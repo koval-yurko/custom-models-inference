@@ -9,7 +9,9 @@ platforms:
     serve: true
 
   - id: vertex
-    serve: true
+    # false since 2026-12-06: Modal only. The endpoint stays, but no model is deployed. To serve again: set true,
+    # apply, then ./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform vertex.
+    serve: false
 
   - id: runpod
     # false: only a template, no endpoint, no volume (no cost). To serve on Runpod, add a volume with the Pyannote

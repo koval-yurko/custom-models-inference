@@ -67,7 +67,7 @@ module "model" {
   api_docs = {
     title       = "STT-A Qwen3-ASR + speakers"
     description = "Qwen3-ASR-1.7B, Qwen3-ForcedAligner and Pyannote community-1 speaker diarization."
-    contracts   = ["gemini-interactions", "stt-files"]
+    contracts   = ["gemini-interactions", "openai-transcriptions", "stt-files"]
   }
 
   spec = {
@@ -91,7 +91,8 @@ module "model" {
     }
     port         = 8080
     health_route = "/health"
-    routes       = ["/v1beta/interactions"]
+    # /v1/audio/transcriptions: the OpenAI wrapper for Meetily batch STT. Not on Vertex AI: :rawPredict has 1 fixed route.
+    routes       = ["/v1beta/interactions", "/v1/audio/transcriptions"]
     gpu          = "L4"
     max_replicas = 1
     idle_seconds = 300

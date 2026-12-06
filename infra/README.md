@@ -638,7 +638,7 @@ Contracts and the models that use them:
 |---|---|
 | `openai-chat.yaml` | LLM-A |
 | `llm-generate.yaml` | LLM-B (`/generate`, `/extract`) |
-| `gemini-interactions.yaml`, `stt-files.yaml` | STT-A, STT-B |
+| `gemini-interactions.yaml`, `openai-transcriptions.yaml`, `stt-files.yaml` | STT-A, STT-B |
 | `openai-speech.yaml` | TTS-A, TTS-B (1 body schema; the field text names the model that reads a field) |
 
 ## Scale notifications (Slack)

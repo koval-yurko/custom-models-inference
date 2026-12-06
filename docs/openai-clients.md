@@ -34,6 +34,28 @@ serves in `deploy.yaml`). Vertex AI does not serve LLM-A now (`serve: false`).
 | Errors: `401` wrong key | Proxy: `401`, OpenAI error body, `code: invalid_api_key` | OK |
 | Errors: `429` and `5xx` | `429` with `Retry-After: 30` while a platform starts. `502` from the proxy, `504` when a warm request is too slow. | See "Limits" |
 
+## Settings for batch STT (file import, re-transcription)
+
+Use STT-B (Whisper large-v3-turbo) or STT-A (Qwen3-ASR). Both serve `POST /v1/audio/transcriptions` on Modal.
+
+| Setting | Value |
+|---|---|
+| Base URL | `<gateway>/modal`. `<gateway>` is the output `gateway_url` of `deployments/stt-b-whisper-turbo-fastapi` or `deployments/stt-a-qwen3-asr-diar`. Meetily adds `/v1/audio/transcriptions`. An OpenAI SDK client sets `base_url=<gateway>/modal/v1`. |
+| API key | The shared gateway API key, as `Authorization: Bearer <key>` or `x-api-key`. |
+| Model | Any value (1 model per service). For example `whisper-turbo` or `qwen3-asr`. |
+| Language | An ISO 639-1 code, or leave it out for auto-detect. An unknown code gives `400`. |
+
+| Meetily needs | STT-A and STT-B | Status |
+|---|---|---|
+| Multipart `file` (16 kHz mono FLAC or WAV), `model`, `language`? | Any format ffmpeg reads, at most 25 MB and 30 minutes | OK |
+| `response_format=verbose_json`, `timestamp_granularities[]=segment` | Also `json`. `word` adds `words[]` | OK |
+| `segments[]` with `start`, `end`, `text` (seconds) | Segments cut at a pause of 0.8 s, a sentence end, or 30 s. No `confidence` (Meetily: optional). | OK |
+| `400` for bad audio or language | OpenAI error body, `type: invalid_request_error` | OK |
+| 120 s per part | Warm, 10 minutes of audio through the gateway (2026-12-06): STT-A 20 to 22 s, STT-B 39 to 41 s. Cold: STT-A woke in 203 s, so wake the model first (see "Limits") | OK when warm |
+
+Extension: the form field `diarize=true` runs speaker diarization and adds `speaker` (`spk_1`, ...) to each segment.
+It costs GPU time. Contract: `infra/api/openai-transcriptions.yaml`. Test calls: the deployment READMEs, "Test".
+
 ## Limits the client must know
 
 - Cold start. Every platform scales to 0. The first call after an idle time starts a GPU: measured 228 s on Runpod and
@@ -48,5 +70,5 @@ serves in `deploy.yaml`). Vertex AI does not serve LLM-A now (`serve: false`).
 
 ## Not served yet
 
-- Batch STT (`POST /v1/audio/transcriptions`) and streaming STT (WebSocket) for Meetily. Each has its own Flowly card.
+- Streaming STT (WebSocket) for Meetily. It has its own Flowly card.
 - LLM-B serves only `/generate` and `/extract`, not `/v1/chat/completions`. Use LLM-A for Meetily.

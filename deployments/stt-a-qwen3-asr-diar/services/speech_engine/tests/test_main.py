@@ -277,6 +277,65 @@ class MainTest(unittest.TestCase):
             r = c.post("/v1beta/interactions", json=body())
         self.assertNotIn("speaker_match", r.json())
 
+    def openai(self, c, **fields):
+        return c.post("/v1/audio/transcriptions", files={"file": ("a.wav", b"audio", "audio/wav")},
+                      data={"model": "qwen3-asr", "response_format": "verbose_json",
+                            "timestamp_granularities[]": "segment", **fields})
+
+    def test_openai_verbose_json(self):
+        m = FakeModels()
+        with ready_client(m) as c:
+            r = self.openai(c)
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()
+        self.assertEqual((out["text"], out["language"], out["duration"]), ("Hello there.", "en", 10.0))
+        self.assertEqual([(s["start"], s["end"], s["text"]) for s in out["segments"]], [(0.0, 0.2, "Hello there.")])
+        self.assertNotIn("speaker", out["segments"][0])
+        self.assertFalse(hasattr(m, "diarize_calls"))  # no Pyannote by default
+        self.assertEqual(m.align_calls, ["Hello there."])  # segments need word times
+
+    def test_openai_diarize_and_language(self):
+        m = FakeModels()
+        with ready_client(m) as c:
+            r = self.openai(c, diarize="true", language="de")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([s["speaker"] for s in r.json()["segments"]], ["spk_1", "spk_2"])
+        self.assertEqual(r.json()["language"], "de")
+        self.assertEqual([x[2] for x in m.transcribe_calls], ["German"])
+
+    def test_openai_silence(self):
+        with ready_client(FakeModels(texts=("",))) as c:
+            r = self.openai(c)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["segments"], r.json()["text"]), ([], ""))
+
+    def test_openai_bad_requests(self):
+        with ready_client(FakeModels()) as c:
+            r = self.openai(c, language="xx")
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.json()["error"]["type"], "invalid_request_error")
+            self.assertIn("xx", r.json()["error"]["message"])
+            self.assertEqual(self.openai(c, response_format="srt").status_code, 400)
+            r = c.post("/v1/audio/transcriptions", data={"model": "x"})  # no file
+            self.assertEqual((r.status_code, r.json()["error"]["message"]), (400, "file is required"))
+            r = c.post("/v1/audio/transcriptions", json={"file": "x"})  # not a form
+            self.assertEqual(r.status_code, 400)
+        with mock.patch.object(pipeline, "decode", side_effect=pipeline.BadRequest("audio does not decode")), \
+                TestClient(main.create_app(lambda: FakeModels(), "B")) as c:
+            for _ in range(100):
+                if c.get("/health").status_code == 200:
+                    break
+                time.sleep(0.05)
+            r = self.openai(c)
+            self.assertEqual((r.status_code, r.json()["error"]["message"]), (400, "audio does not decode"))
+
+    def test_openai_not_ready_503(self):
+        gate = threading.Event()
+        with TestClient(main.create_app(lambda: gate.wait(5) and FakeModels(), "B")) as c:
+            r = self.openai(c)
+            self.assertEqual((r.status_code, r.json()["error"]["type"]), (503, "server_error"))
+            gate.set()
+
     @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg is not installed")
     def test_decode_wav(self):
         buf = io.BytesIO()

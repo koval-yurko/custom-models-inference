@@ -6,6 +6,8 @@ Routes (Vertex AI: through :rawPredict, predict_route; Runpod: the load balancin
   POST /v1beta/interactions   Gemini Interactions body -> output_text + word_info annotations. Extensions in
                               transcription_config: known_speakers, embedding_model, num_speakers (speaker library)
   POST /predict               Vertex AI body {"instances": [{"audio_uri"}], "parameters"} -> {"predictions": [answer]}
+  POST /v1/audio/transcriptions  OpenAI multipart form (file, language, response_format, timestamp_granularities[],
+                              diarize) -> json or verbose_json with segments[] (Meetily batch STT)
 
 STT-B (deployments/stt-b-whisper-turbo-fastapi) starts this app with its own run and language list.
 
@@ -24,7 +26,9 @@ from typing import Callable
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from speech_engine.logic import BadRequest, error_body, parse_request, predict_to_interactions
+from speech_engine.logic import (
+    MAX_UPLOAD, BadRequest, error_body, openai_error, openai_job, parse_request, predict_to_interactions, to_verbose_json,
+)
 from speech_engine.pipeline import Models, transcribe
 
 try:  # registers Qwen3-ASR in the vLLM model registry, also in a vLLM engine process made with spawn
@@ -125,6 +129,31 @@ def create_app(load: Callable[[], Models], audio_bucket: str, run: Callable = tr
     @app.post("/predict")
     async def predict(request: Request):
         return await answer(request, predict_to_interactions, lambda a: {"predictions": [a]})
+
+    @app.post("/v1/audio/transcriptions")
+    async def transcriptions(request: Request):
+        # The same Job, run and GPU lock as /v1beta/interactions; only the body and the answer differ.
+        m = state["models"]
+        if m is None:
+            return JSONResponse(openai_error("models are loading", 503), status_code=503)
+        try:
+            try:
+                form = await request.form()
+            except Exception as e:  # noqa: BLE001 - a broken multipart body is the caller's error
+                raise BadRequest(f"body is not valid multipart/form-data: {e}")
+            upload = form.get("file")
+            data = await upload.read(MAX_UPLOAD + 1) if hasattr(upload, "read") else None
+            fields = {k: v for k, v in form.multi_items() if isinstance(v, str)}
+            grans = form.getlist("timestamp_granularities[]") + form.getlist("timestamp_granularities")
+            job, opts = openai_job(fields, grans, data, languages)
+            async with lock:
+                answer = await asyncio.to_thread(run, m, job)
+            return to_verbose_json(answer, opts)
+        except BadRequest as e:
+            return JSONResponse(openai_error(str(e)), status_code=400)
+        except Exception:  # noqa: BLE001 - the details go to the log only, not to the caller
+            traceback.print_exc()
+            return JSONResponse(openai_error("internal error", 500), status_code=500)
 
     return app
 

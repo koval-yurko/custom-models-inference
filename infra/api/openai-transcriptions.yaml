@@ -1,0 +1,109 @@
+# OpenAI POST /v1/audio/transcriptions of every STT model (speech_engine/logic.py openai_job, make_segments,
+# to_verbose_json; speech_engine/main.py). Meetily batch STT uses it. A thin wrapper over /v1beta/interactions: the
+# same engine, request checks and GPU lock. Change this file with the parser. Spec:
+# docs/specs/2026-12-06-stt-openai-transcriptions-design.md.
+tags:
+  - name: OpenAI transcription
+    description: OpenAI-compatible file transcription with segment times. Use the OpenAI SDK with `base_url=<gateway>/<platform>/v1`.
+paths:
+  /v1/audio/transcriptions:
+    post:
+      tags: [OpenAI transcription]
+      summary: Transcribe 1 audio file (OpenAI shape)
+      operationId: audioTranscriptions
+      description: |
+        Multipart form with 1 audio file (any format ffmpeg reads, for example 16 kHz mono FLAC or WAV), at most 25 MB
+        and 30 minutes. 10 minutes of 16 kHz 16-bit mono WAV is 19.2 MB. 1 request at a time per container.
+        The answer has segments with times in seconds from the file start. A new segment starts at a pause of 0.8 s or
+        more, at a sentence end after 2 s, at a speaker change (`diarize=true`), or before it grows past 30 s.
+        Warm work time for 10 minutes of audio is about 20 to 40 s. A cold start takes 2 to 4 minutes: call
+        `GET /health` first.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/TranscriptionForm" }
+            encoding:
+              file: { contentType: "audio/wav, audio/flac, audio/*" }
+      responses:
+        "200":
+          description: "`verbose_json`: the segments. `json`: only `text`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranscriptionVerbose" }
+        "400":
+          description: The audio does not decode, the language or another field is not valid, or the file is too large.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/Starting" }
+        "503":
+          description: The models still load. Retry after 30 s.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIError" }
+components:
+  schemas:
+    TranscriptionForm:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary, description: The audio file. At most 25 MB. }
+        model: { type: string, description: Any value. 1 model per service, so the value is not checked., example: whisper-1 }
+        language:
+          type: string
+          description: ISO 639-1 code, for example `en`. Leave it out to detect the language. An unknown code gives `400`.
+          example: en
+        response_format: { type: string, enum: [json, verbose_json], default: json }
+        "timestamp_granularities[]":
+          type: array
+          items: { type: string, enum: [segment, word] }
+          description: "`segment` (default). `word` also adds `words[]`."
+        diarize:
+          type: boolean
+          default: false
+          description: Extension. `true` runs speaker diarization (Pyannote) and adds `speaker` to each segment. It costs GPU time.
+        prompt: { type: string, description: Accepted and ignored. }
+        temperature: { type: number, description: Accepted and ignored. }
+    TranscriptionSegment:
+      type: object
+      properties:
+        id: { type: integer, example: 0 }
+        start: { type: number, description: Seconds from the file start., example: 0.0 }
+        end: { type: number, example: 4.2 }
+        text: { type: string, example: Hello all. }
+        speaker: { type: string, description: Only with `diarize=true`., example: spk_1 }
+        seek: { type: integer, description: Always 0. }
+        tokens: { type: array, items: { type: integer }, description: Always empty. }
+        temperature: { type: number, description: Always 0. }
+        avg_logprob: { type: number, description: Always 0. }
+        compression_ratio: { type: number, description: Always 0. }
+        no_speech_prob: { type: number, description: Always 0. }
+    TranscriptionVerbose:
+      type: object
+      properties:
+        task: { type: string, example: transcribe }
+        language: { type: string, description: ISO code of the given or detected language ("" when unknown)., example: en }
+        duration: { type: number, description: Audio length in seconds., example: 600.0 }
+        text: { type: string, description: The segment texts joined. }
+        segments: { type: array, items: { $ref: "#/components/schemas/TranscriptionSegment" } }
+        words:
+          type: array
+          description: Only with `timestamp_granularities[]=word`.
+          items:
+            type: object
+            properties:
+              word: { type: string }
+              start: { type: number }
+              end: { type: number }
+    OpenAIError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: { type: string, example: "unsupported language code: xx" }
+            type: { type: string, example: invalid_request_error }
+            param: { type: string, nullable: true }
+            code: { type: string, nullable: true }
