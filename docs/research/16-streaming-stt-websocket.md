@@ -1,6 +1,6 @@
 # Research 16: Live STT for Meetily as a mode of STT-B
 
-- Status: the live route is built in STT-B and the paid spike ran. Gates 4 and 5 passed; gates 3, 6 and 7 did not fully pass (gate 7 with live first: live finals pass, 1 file job of 10 hung) (see [Gates before the build](#gates-before-the-build)). Question 5 (route and key check) is decided: R1. Question 7 (GPU sharing) is decided: live first. All other questions have a recommended option. The user approves before the rest of the build starts.
+- Status: the live route is built in STT-B and the paid spike ran. Gates 4 and 5 passed; gates 3, 6 and 7 did not fully pass (gate 7 with live first: live finals pass, 1 file job of 10 hung) (see [Gates before the build](#gates-before-the-build)). Question 5 (route and key check) is decided: R1, and R1 is built (CORS proxy WebSocket pass-through, gateway paths `/v1/listen` and `/modal/v1/listen`). Question 7 (GPU sharing) is decided: live first. All other questions have a recommended option. The user approves before the rest of the build starts.
 - Date: 2026-12-06. Build design: [`../specs/2026-12-07-stt-b-live-mode-design.md`](../specs/2026-12-07-stt-b-live-mode-design.md).
 - Cost of this research: about $0.40 for the CPU spike and about $2.10 for the GPU spike (an estimate from the container run time on Modal L4, about 70 min, then about 22 min for the gate 7 run with live first).
 
@@ -481,7 +481,7 @@ Other routes, not part of this choice:
 
 | Route | Result | Why |
 |---|---|---|
-| Modal directly (the Modal proxy token as the Meetily key) | Fallback if the gateway WebSocket Preview stops working | Meetily needs a second key, which works only on Modal |
+| Modal directly (the Modal proxy token as the Meetily key) | Rejected | Project rule: clients reach a model only through its gateway endpoint. Meetily would also need a second key, which works only on Modal and opens every Modal app of the workspace |
 | Runpod directly | Rejected | The client would hold the Runpod account key, which controls the whole account |
 | Public Cloud Run with its own key check | Rejected | Anti-goal "no public services" |
 
@@ -602,7 +602,7 @@ API Gateway closes a WebSocket at 3,600 s with code 1006 and no close frame (spi
 |---|---|---|
 | **The client reconnects and sends the open audio again** | The adapter keeps the audio that has no final yet. After any drop, it opens a new connection within 2 s and sends that audio first. It adds the time offset, and it drops a final that ends before the last final it has. The engine also sends `Reconnect` at 3,540 s, so the planned case loses no partial text | **Yes** |
 | A longer gateway timeout | Not possible: 3,600 s is the gateway limit | No |
-| Modal directly, with no gateway | No 1-hour cut, but a second key and no cold start help | Fallback only |
+| Modal directly, with no gateway | No 1-hour cut, but a second key and no cold start help | Rejected (clients use only the gateway) |
 
 ```mermaid
 sequenceDiagram

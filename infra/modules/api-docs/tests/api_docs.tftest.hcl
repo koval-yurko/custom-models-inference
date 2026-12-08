@@ -110,35 +110,3 @@ run "bearer_is_an_alternative" {
     error_message = "with bearer = true, x-api-key or Authorization: Bearer (either one)"
   }
 }
-
-run "direct_path_has_own_server" {
-  command = plan
-
-  variables {
-    contracts    = ["../../api/common.yaml", "../../api/gemini-interactions.yaml", "../../api/stt-files.yaml", "../../api/live-listen.yaml"]
-    direct_paths = { "/v1/listen" = { url = "https://ws--app.modal.run", platform = "modal" } }
-  }
-
-  assert {
-    condition     = contains(keys(output.openapi.paths), "/v1/listen") && keys(output.openapi.paths["/v1/listen"].get) != []
-    error_message = "a direct path (no gateway route) must be in the document with its contract operation"
-  }
-  assert {
-    condition     = output.openapi.paths["/v1/listen"].servers == [{ url = "https://ws--app.modal.run", description = "modal (direct, not the gateway)", x-platform = "modal" }]
-    error_message = "a direct path must have its own server (the platform URL), not the gateway servers"
-  }
-  assert {
-    condition     = output.openapi.components.securitySchemes.modal_key.name == "Modal-Key"
-    error_message = "security schemes of the contracts must be in the document"
-  }
-}
-
-run "direct_path_without_contract_fails" {
-  command = plan
-
-  variables {
-    direct_paths = { "/v1/listen" = { url = "https://ws--app.modal.run", platform = "modal" } }
-  }
-
-  expect_failures = [output.openapi]
-}

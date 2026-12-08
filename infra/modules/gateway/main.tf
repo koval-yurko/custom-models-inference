@@ -11,15 +11,15 @@ locals {
 
   # One entry per OpenAPI path: the methods, the backend and the deadline. The old path uses the default platform.
   model_paths = merge(
-    { for r in var.routes : r => { name = r, methods = var.methods, address = var.backend_url, deadline = var.deadlines[local.default], proxy = true } },
+    { for r in var.routes : r => { name = r, methods = var.methods, address = var.backend_url, deadline = var.deadlines[local.default], proxy = true, protocol = null } },
     merge([for p in var.platforms : {
-      for r in var.routes : "/${p}${r}" => { name = "${p} ${r}", methods = var.methods, address = var.backend_url, deadline = var.deadlines[p], proxy = true }
+      for r in var.routes : "/${p}${r}" => { name = "${p} ${r}", methods = var.methods, address = var.backend_url, deadline = var.deadlines[p], proxy = true, protocol = null }
     }]...),
   )
   extra = merge(
-    { for k, e in var.extra_paths : k => { name = "extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline, proxy = e.proxy } },
+    { for k, e in var.extra_paths : k => { name = "extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline, proxy = e.proxy, protocol = e.protocol } },
     merge([for p in var.platforms : {
-      for k, e in var.extra_paths : "/${p}${k}" => { name = "${p} extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline, proxy = e.proxy }
+      for k, e in var.extra_paths : "/${p}${k}" => { name = "${p} extra ${k}", methods = e.methods, address = e.backend_url, deadline = e.deadline, proxy = e.proxy, protocol = e.protocol }
     }]...),
   )
 
@@ -47,12 +47,12 @@ locals {
         operationId             = replace(title(replace("${e.name} ${m}", "/[^a-zA-Z0-9]+/", " ")), " ", "")
         responses               = { "200" = { description = "OK" } }
         }, e.proxy ? { security = [] } : {}, {
-        x-google-backend = {
+        x-google-backend = merge({
           address          = e.address
           path_translation = "APPEND_PATH_TO_ADDRESS"
           # The limit for the whole response.
           deadline = e.deadline
-        }
+        }, e.protocol == null ? {} : { protocol = e.protocol }) # a WebSocket path needs http/1.1
       }) },
       {
         # The browser CORS preflight of the test UI. It has no API key. The backend answers it.

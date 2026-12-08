@@ -17,7 +17,10 @@
 # TRUSTED_CALLERS (comma-separated SA emails, the extra_invokers such as stt_api) call the proxy directly: IAM already
 # allows only them and the gateway, so they need no key. Cloud Run checks the ID token and passes it on without the
 # signature, so the proxy reads only its email claim.
-import base64, hmac, http.client, json, os, sys, time, urllib.request
+# WebSocket (STT-B /v1/listen): a GET with "Upgrade: websocket" gets the same key check (also "Authorization: Token",
+# the Deepgram form). The proxy sends the upgrade to the platform with the platform credential, sends the answer back,
+# and after a 101 copies the raw bytes both ways until one side closes. It does not read WebSocket frames.
+import base64, hmac, http.client, json, os, socket, ssl, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urljoin, urlsplit
 
@@ -93,11 +96,12 @@ def caller_email(authorization):
 
 
 def client_key(headers):
-    """The API key of the client: x-api-key, else the Bearer value of X-Forwarded-Authorization (set by the gateway)."""
+    """The API key of the client: x-api-key, else the Bearer (or Token) value of X-Forwarded-Authorization (set by the
+    gateway)."""
     key = headers.get("x-api-key") or ""
     if not key:
         scheme, _, value = (headers.get("x-forwarded-authorization") or "").partition(" ")
-        key = value.strip() if scheme.lower() == "bearer" else ""
+        key = value.strip() if scheme.lower() in ("bearer", "token") else ""
     return key
 
 
@@ -143,6 +147,41 @@ def wake_answer(status):
     return 200, {"awake": True, "upstream_status": status}
 
 
+WS_HEADERS = {"sec-websocket-key": "Sec-WebSocket-Key", "sec-websocket-version": "Sec-WebSocket-Version",
+              "sec-websocket-protocol": "Sec-WebSocket-Protocol", "sec-websocket-extensions": "Sec-WebSocket-Extensions"}
+
+
+def is_websocket(headers):
+    return (headers.get("upgrade") or "").lower() == "websocket"
+
+
+def ws_request(host, path, authorization, headers):
+    """The upgrade request for the platform: the client WebSocket headers and the platform credential, no client key."""
+    lines = [f"GET {path} HTTP/1.1", f"Host: {host}", "Upgrade: websocket", "Connection: Upgrade",
+             f"Authorization: {authorization}"]
+    lines += [f"{name}: {headers.get(k)}" for k, name in WS_HEADERS.items() if headers.get(k)]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+def connect(host, port, timeout):
+    """A TLS connection to the platform."""
+    return ssl.create_default_context().wrap_socket(socket.create_connection((host, port), timeout=timeout),
+                                                    server_hostname=host)
+
+
+def pipe(read, sock):
+    """Copy read(n) chunks to sock until the source ends, then end the write side of sock (the peer sees the close)."""
+    try:
+        while chunk := read(65536):
+            sock.sendall(chunk)
+    except (OSError, ValueError):  # the other side closed
+        pass
+    try:
+        sock.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -165,13 +204,57 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def unauthorized(self):
+        msg = {"error": {"message": "missing or invalid API key (x-api-key or Authorization: Bearer)",
+                         "type": "invalid_request_error", "code": "invalid_api_key"}}
+        self.reply(401, {"Content-Type": "application/json", "WWW-Authenticate": "Bearer"}, [json.dumps(msg).encode()])
+
+    def error(self, code, msg, retry=False):
+        self.reply(code, {"Content-Type": "application/json", **({"Retry-After": "30"} if retry else {})},
+                   [json.dumps({"error": msg}).encode()])
+
+    def websocket(self):
+        self.close_connection = True
+        if not allowed(self.headers, API_KEY, TRUSTED):
+            return self.unauthorized()
+        try:
+            pid, rest = pick(self.path, TARGETS, DEFAULT)
+            t = TARGETS[pid]
+            u = urlsplit(upstream_url(t, rest))
+            # The upgrade waits while the platform starts a container (Modal holds it): COLD_WAIT, then 429.
+            up = connect(u.hostname, u.port or 443, COLD_WAIT)
+            up.sendall(ws_request(u.netloc, path_of(u), auth_header(t["auth"], os.environ, token), self.headers))
+            f = up.makefile("rb")
+            head = []
+            while (line := f.readline(65537)) not in (b"\r\n", b"\n", b""):
+                head.append(line)
+            status = int(head[0].split()[1])
+        except TimeoutError:
+            print(f"{pid} websocket: no upgrade answer in {COLD_WAIT} s", file=sys.stderr)
+            return self.error(429, f"proxy: {pid} is starting, retry in 30 s", retry=True)
+        except Exception as e:
+            return self.error(502, f"proxy: {e}")
+        if status != 101:
+            hdrs = dict(h.decode("latin-1").rstrip().split(": ", 1) for h in head[1:] if b": " in h)
+            low = {k.lower(): v for k, v in hdrs.items()}
+            body = f.read(int(low.get("content-length") or 0))
+            up.close()
+            keep = {"Content-Type": low["content-type"]} if "content-type" in low else {}
+            return self.reply(status, keep, [body] if body else [])
+        _ok[pid] = time.time()
+        self.wfile.write(b"".join(head) + b"\r\n")
+        up.settimeout(None)
+        self.connection.settimeout(None)
+        back = threading.Thread(target=pipe, args=(f.read1, self.connection), daemon=True)
+        back.start()
+        pipe(self.rfile.read1, up)
+        back.join(10)
+        up.close()
+
     def forward(self, method):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if method == "POST" else None
         if not allowed(self.headers, API_KEY, TRUSTED):
-            msg = {"error": {"message": "missing or invalid API key (x-api-key or Authorization: Bearer)",
-                             "type": "invalid_request_error", "code": "invalid_api_key"}}
-            return self.reply(401, {"Content-Type": "application/json", "WWW-Authenticate": "Bearer"},
-                              [json.dumps(msg).encode()])
+            return self.unauthorized()
         try:
             pid, rest = pick(self.path, TARGETS, DEFAULT)
             t = TARGETS[pid]
@@ -240,6 +323,8 @@ class H(BaseHTTPRequestHandler):
         self.reply(code, {"Content-Type": "application/json", **({"Retry-After": "30"} if code == 429 else {})}, [json.dumps(body).encode()])
 
     def do_GET(self):
+        if is_websocket(self.headers):
+            return self.websocket()
         self.forward("GET")
 
     def do_POST(self):

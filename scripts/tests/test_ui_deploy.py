@@ -74,14 +74,6 @@ class ApiDocs(unittest.TestCase):
         out = ui.keep_deployed_servers(self.DOC, {"modal": False, "runpod": True})
         self.assertEqual([s["url"] for s in out["servers"]], ["https://gw/runpod"])
 
-    def test_drops_direct_path_of_platform_not_deployed(self):
-        doc = {**self.DOC, "paths": {
-            "/v1/chat": {"post": {}},
-            "/v1/listen": {"get": {}, "servers": [{"url": "https://ws--m.modal.run", "x-platform": "modal"}]}}}
-        self.assertEqual(list(ui.keep_deployed_servers(doc, {"modal": False, "runpod": True})["paths"]), ["/v1/chat"])
-        self.assertEqual(list(ui.keep_deployed_servers(doc, {"modal": True, "runpod": True})["paths"]),
-                         ["/v1/chat", "/v1/listen"])
-
     def test_no_server_left(self):
         self.assertIsNone(ui.keep_deployed_servers(self.DOC, {"modal": False, "runpod": False}))
 

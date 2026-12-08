@@ -2,10 +2,10 @@
 """Throwaway test adapter for the STT-B live mode spike (gates 3 to 6; runbook: README, "Live mode spike").
 
 It does what the Meetily adapter will do (spec part 5): wake the model and keep the audio, send Finalize at each
-speech chunk end, reconnect after a drop and merge the finals. It talks to Modal directly with the Modal proxy token
-(MODAL_PROXY_TOKEN_ID, MODAL_PROXY_TOKEN_SECRET from the repo .env); it never prints them.
+speech chunk end, reconnect after a drop and merge the finals. It calls the STT-B API Gateway only (never Modal) with
+the gateway API key from the env GATEWAY_API_KEY; it never prints it.
 
-  uv run --with websockets --with numpy python spike/listen_client.py [--url wss://<modal url>/v1/listen] \
+  uv run --with websockets --with numpy python spike/listen_client.py --url wss://<gateway host>/v1/listen \
       --wav <16 kHz mono wav> --gate 3 [--language multi] [--drops 5] [--speed 1] [--report out.json]
 
 Tests of the pure rules: cd spike && uv run --with numpy python -m unittest discover -s tests -t .
@@ -113,8 +113,8 @@ def load_env():
 
 
 def headers() -> dict:
-    tid, sec = os.environ.get("MODAL_PROXY_TOKEN_ID"), os.environ.get("MODAL_PROXY_TOKEN_SECRET")
-    return {"Modal-Key": tid, "Modal-Secret": sec} if tid and sec else {}
+    key = os.environ.get("GATEWAY_API_KEY")
+    return {"x-api-key": key} if key else {}
 
 
 def read_wav(path: str) -> np.ndarray:
@@ -136,7 +136,8 @@ def with_query(url: str, **q) -> str:
 
 def health_url(url: str) -> str:
     u = urllib.parse.urlsplit(url)
-    return urllib.parse.urlunsplit((u.scheme.replace("ws", "http", 1), u.netloc, "/health", "", ""))
+    # /modal/v1/listen -> /modal/health: the wake route of the same platform prefix.
+    return urllib.parse.urlunsplit((u.scheme.replace("ws", "http", 1), u.netloc, u.path.rsplit("/v1/", 1)[0] + "/health", "", ""))
 
 
 async def drop(ws) -> None:
@@ -302,8 +303,8 @@ async def gate(args) -> dict:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--url", help="default: wss://<MODAL_PROFILE>--stt-b-whisper-turbo-fastapi.modal.run/v1/listen"
-                                  " (or ws://127.0.0.1:<port>/v1/listen for a local check)")
+    p.add_argument("--url", required=True, help="wss://<gateway host>/v1/listen (terraform output gateway_url of STT-B),"
+                                                 " or ws://127.0.0.1:<port>/v1/listen for a local check")
     p.add_argument("--wav", required=True)
     p.add_argument("--gate", type=int, choices=[3, 4, 5, 6], required=True)
     p.add_argument("--language", default="multi")
@@ -313,7 +314,6 @@ def main() -> int:
     p.add_argument("--report")
     args = p.parse_args()
     load_env()
-    args.url = args.url or f"wss://{os.environ['MODAL_PROFILE']}--stt-b-whisper-turbo-fastapi.modal.run/v1/listen"
     report = asyncio.run(gate(args))
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.report:

@@ -22,7 +22,7 @@ deployments/stt-b-whisper-turbo-fastapi/
     whisper_engine/logic.py          pure rules: the join of words and turns, the language codes
     whisper_engine/models.py         the real models (faster-whisper, Pyannote); needs the GPU
     tests/, Dockerfile, cloudbuild.yaml, requirements.txt
-  spike/                             live mode spike tools (Modal WebSocket check, test adapter); not in the image
+  spike/                             live mode test adapter (gateway only); not in the image
 ```
 
 Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI and `test_live` without NumPy.
@@ -32,7 +32,7 @@ Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with 
 | `GET /health` (private) | - | `200` when the models are loaded, `503` while they load |
 | `POST /v1beta/interactions` | The STT-A body (Gemini Interactions). Extra: `transcription_config.vad` (bool) | `output_text`, `word_info` annotations with `speaker`, `language`, `audio_seconds`, `timings` (`decode`, `asr`, `diarize`, `join` in seconds), `setup` |
 | `POST /v1/audio/transcriptions` | OpenAI multipart form: `file` (at most 25 MB), `model`, `language`?, `response_format` (`json` or `verbose_json`), `timestamp_granularities[]`?, `diarize`? (extension) | `text`, `language` (Whisper code), `duration`, `segments[]` (`start`, `end`, `text`; `speaker` with `diarize=true`) |
-| `WebSocket /v1/listen` (Modal only) | Query `language` (a Whisper code or `multi`, the default), `interim_results`, `encoding=linear16`, `sample_rate=16000`, `channels=1`. Binary frames: 16-bit PCM. Text frames: `Finalize`, `CloseStream`, `KeepAlive` | `Status ready`, Deepgram-shaped `Results` (partials and finals with word times), `Metadata`, `Reconnect` at 3,540 s. Close codes: 4400 bad parameters, 1013 models loading, 1000 after `CloseStream`. URL: `wss://<MODAL_PROFILE>--stt-b-whisper-turbo-fastapi.modal.run/v1/listen` with the headers `Modal-Key` and `Modal-Secret` (the Modal proxy token); there is no gateway path yet. Swagger UI shows it (contract `infra/api/live-listen.yaml`, server = the Modal URL). Live first: a file job waits while a live decode runs. Design: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md) |
+| `WebSocket /v1/listen` | Query `language` (a Whisper code or `multi`, the default), `interim_results`, `encoding=linear16`, `sample_rate=16000`, `channels=1`. Binary frames: 16-bit PCM. Text frames: `Finalize`, `CloseStream`, `KeepAlive` | `Status ready`, Deepgram-shaped `Results` (partials and finals with word times), `Metadata`, `Reconnect` at 3,540 s. Close codes: 4400 bad parameters, 1013 models loading, 1000 after `CloseStream`. URL: `wss://<gateway host>/v1/listen` or `/modal/v1/listen`, with the API key as `x-api-key`, `Authorization: Bearer` or `Authorization: Token`. The CORS proxy checks the key and adds the Modal token. The gateway closes a connection at 3,600 s. Swagger UI shows it (contract `infra/api/live-listen.yaml`). Live first: a file job waits while a live decode runs. Design: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md) |
 | `POST /predict` | `{"instances": [{"audio_uri": "gs://<project_id>-stt-audio/...", "language"?: "en"}], "parameters": {"diarization"?: true, "vad"?: false, "word_timestamps"?: true}}` | `{"predictions": [<the /v1beta/interactions answer>]}` |
 
 Limits: 1 instance per request, 30 minutes of audio, 8 speakers. `audio_uri` and `file_uri` must be in the bucket `<project_id>-stt-audio` (`gs://` or a signed `https://storage.googleapis.com/` URL). A `gs://` path works only on Vertex AI: Modal and Runpod have no GCP credentials, so they need a signed URL.
@@ -65,7 +65,13 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ```sh
    ./scripts/deploy.py deploy deployments/stt-b-whisper-turbo-fastapi --platform modal
    ```
-5. Connect STT-B to the STT-A files flow: set `models: [stt-b]` in `deployments/stt-a-qwen3-asr-diar/deploy.yaml`, then follow the STT-A README, "Update an existing deployment" (engine image `0.2.8`, STT API image `0.6.1`). Apply STT-A before STT-B: the STT-B gateway routes the files paths to the STT-A STT API service. Then `./scripts/ui-deploy.py`.
+5. Give the gateway streaming. The WebSocket `/v1/listen` needs it (deadline 3600 s). The script does nothing when the gateway already streams. A gateway without streaming rejects a deadline above 600 s, so on such a gateway the apply of step 3 makes the new API config and then fails at the gateway update ("exceeds the maximum of 600 seconds"). Then run the script: it makes the streaming gateway with the new API config. Apply again: it only removes the old API config. The gateway URL changes: run `./scripts/ui-deploy.py` and give the new URL to the clients (Meetily).
+   ```sh
+   ./scripts/gateway-streaming.py deployments/stt-b-whisper-turbo-fastapi --yes
+   cd deployments/stt-b-whisper-turbo-fastapi && terraform apply && cd ../..
+   ./scripts/ui-deploy.py
+   ```
+6. Connect STT-B to the STT-A files flow: set `models: [stt-b]` in `deployments/stt-a-qwen3-asr-diar/deploy.yaml`, then follow the STT-A README, "Update an existing deployment" (engine image `0.2.8`, STT API image `0.6.1`). Apply STT-A before STT-B: the STT-B gateway routes the files paths to the STT-A STT API service. Then `./scripts/ui-deploy.py`.
 
 ## UI page
 
@@ -108,13 +114,23 @@ Expected: `200`, `language`, `duration`, `text` and `segments[]` with `start`, `
 
 The files flow: `POST $GW/modal/v1beta/files/<file id>/transcribe` (or `$GWA`) with `{"diarization": true, "model": "stt-b"}` (STT-A README, "Test").
 
+Live STT through the gateway (`/v1/listen`). Wake the model first, as above. The test adapter sends the key as `x-api-key` and prints the finals:
+
+```sh
+mkdir -p /tmp/live && ffmpeg -y -loglevel error -i /tmp/two.wav -ar 16000 -ac 1 -c:a pcm_s16le /tmp/live/phrase.wav
+GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/stt-b-whisper-turbo-fastapi/spike/listen_client.py \
+  --url "${GW/https/wss}/modal/v1/listen" --gate 3 --wav /tmp/live/phrase.wav --report /tmp/live/gw.json
+```
+
+Expected: `Status ready`, then finals with word times in the report. No key or a wrong key gives HTTP `401` and starts no GPU.
+
 ## Live mode spike (gates 3 to 7)
 
-The spike measures the live route `/v1/listen` on Modal before the rest of the live mode is built (spec: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md), "Build order and gates"). It needs image `0.2.4` on Modal (Deploy, steps 2 to 4, `--platform modal` only).
+The spike measures the live route `/v1/listen` on Modal L4 before the rest of the live mode is built (spec: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md), "Build order and gates"). It needs image `0.2.4` on Modal (Deploy, steps 2 to 4, `--platform modal` only).
 
 Warning: the spike starts the Modal L4 container. The cost is about $2 in total (about $1.31 per hour with the container, less than 1 hour of GPU time). Get the user's go first.
 
-The test adapter `spike/listen_client.py` talks to Modal directly with the Modal proxy token from `.env`. It loads `.env` itself and never prints the token. It wakes the model, keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. Without `--url`, it uses the STT-B Modal URL of the workspace `MODAL_PROFILE`.
+The test adapter `spike/listen_client.py` calls the gateway only, with the API key from the env `GATEWAY_API_KEY` (it never prints it). It wakes the model (`GET /modal/health`), keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. `--url` is required.
 
 Test audio (not committed): 16 kHz mono 16-bit WAV files in `/tmp/live/`.
 
@@ -128,7 +144,9 @@ Convert a recording: `ffmpeg -i <in> -ar 16000 -ac 1 -c:a pcm_s16le /tmp/live/<o
 Run from `deployments/stt-b-whisper-turbo-fastapi`. Let the container scale to 0 (5 min with no call) before gate 4, because gate 4 measures a cold start. Run gate 4 first, then the others while the container is warm.
 
 ```sh
-C="uv run --with websockets --with numpy python spike/listen_client.py"
+export GATEWAY_API_KEY=$(cd ../../infra/core && direnv exec . terraform output -raw api_key)
+U="$(direnv exec . terraform output -raw gateway_url | sed 's/^https/wss/')/modal/v1/listen"
+C="uv run --with websockets --with numpy python spike/listen_client.py --url $U"
 $C --gate 4 --wav /tmp/live/meeting.wav --report /tmp/live/gate4.json
 $C --gate 3 --wav /tmp/live/phrase.wav --language en --report /tmp/live/gate3.json
 for l in uk ru pl en; do $C --gate 5 --wav /tmp/live/$l.wav --report /tmp/live/gate5-$l.json; done

@@ -62,6 +62,7 @@ variable "extra_paths" {
     methods     = list(string)
     deadline    = number
     proxy       = optional(bool, false)
+    protocol    = optional(string) # backend protocol, "http/1.1" for a WebSocket path; null: the API Gateway default
   }))
   default = {}
 }

@@ -97,7 +97,7 @@ Limits: the `deadline` ends the stream when it passes. It must not be longer tha
 
 ## WebSocket (measured 2026-12-06)
 
-A streaming gateway also carries a WebSocket (Public Preview). A CPU spike measured it: research `docs/research/16-streaming-stt-websocket.md`, section "Evidence: platform spike". No deployment uses it yet. The live STT design (`docs/specs/2026-12-07-stt-b-live-mode-design.md`) is the first user.
+A streaming gateway also carries a WebSocket (Public Preview). A CPU spike measured it: research `docs/research/16-streaming-stt-websocket.md`, section "Evidence: platform spike". STT-B uses it for the live route `/v1/listen` (`websocket_routes` of the `model` module).
 
 | Item | Result |
 |---|---|
@@ -109,5 +109,5 @@ A streaming gateway also carries a WebSocket (Public Preview). A CPU spike measu
 
 Warning: the close at 3,600 s has code 1006 and no close frame. A client sees the same thing as a network drop. So a client must reconnect after every close, and must not lose or repeat data.
 
-The CORS proxy (`infra/modules/cors-proxy/`) does not carry a WebSocket. It handles only request and response.
+The path of a model: client, then the gateway (`security: []`, `protocol: http/1.1`, `deadline: 3600`, `APPEND_PATH_TO_ADDRESS`), then the CORS proxy, then the platform. The CORS proxy (`infra/modules/cors-proxy/`) checks the API key (`x-api-key`, `Authorization: Bearer` or `Token`) on the upgrade. Then it sends the upgrade to the platform with the platform credential and copies the raw bytes both ways. Clients never call the platform URL. See `infra/README.md`, "CORS proxy".
 

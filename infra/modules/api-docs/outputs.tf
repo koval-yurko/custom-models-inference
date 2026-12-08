@@ -4,6 +4,6 @@ output "openapi" {
 
   precondition {
     condition     = length(local.undocumented) == 0
-    error_message = "Gateway routes or direct paths without an operation in the contract files (infra/api/): ${join(", ", local.undocumented)}. Add them to the contract of the model."
+    error_message = "Gateway routes without an operation in the contract files (infra/api/): ${join(", ", local.undocumented)}. Add them to the contract of the model."
   }
 }

@@ -417,5 +417,136 @@ class ApiKey(unittest.TestCase):
             self.assertFalse(cp.allowed({"authorization": auth}, "k1", {""}))
 
 
+class TokenKey(unittest.TestCase):
+    def test_token_scheme_from_the_gateway(self):
+        # Deepgram clients send "Authorization: Token <key>"; the gateway moves it to X-Forwarded-Authorization.
+        self.assertTrue(cp.allowed({"authorization": GW, "x-forwarded-authorization": "Token k1"}, "k1", set()))
+        self.assertFalse(cp.allowed({"authorization": GW, "x-forwarded-authorization": "Token k2"}, "k1", set()))
+
+
+class WebSocketHelpers(unittest.TestCase):
+    def test_is_websocket(self):
+        self.assertTrue(cp.is_websocket({"upgrade": "websocket"}))
+        self.assertTrue(cp.is_websocket({"upgrade": "WebSocket"}))
+        self.assertFalse(cp.is_websocket({}))
+        self.assertFalse(cp.is_websocket({"upgrade": "h2c"}))
+
+    def test_upgrade_request_has_the_platform_auth_and_no_client_key(self):
+        hdrs = {"sec-websocket-key": "abc==", "sec-websocket-version": "13", "x-api-key": "k1",
+                "x-forwarded-authorization": "Token k1", "authorization": GW}
+        req = cp.ws_request("m.modal.run", "/v1/listen?language=en", "Bearer mk", hdrs).decode()
+        self.assertTrue(req.startswith("GET /v1/listen?language=en HTTP/1.1\r\n"))
+        self.assertTrue(req.endswith("\r\n\r\n"))
+        for line in ("Host: m.modal.run", "Upgrade: websocket", "Connection: Upgrade", "Authorization: Bearer mk",
+                     "Sec-WebSocket-Key: abc==", "Sec-WebSocket-Version: 13"):
+            self.assertIn(line + "\r\n", req)
+        self.assertNotIn("k1", req)
+        self.assertNotIn(GW, req)
+
+    def test_pipe_copies_and_closes_the_write_side(self):
+        import socket
+        a, b = socket.socketpair()
+        src = io_reader(b"hello", b"world")
+        cp.pipe(src, a)
+        self.assertEqual(b.recv(100), b"helloworld")
+        self.assertEqual(b.recv(100), b"")  # the write side of a is shut down
+        a.close(), b.close()
+
+
+def io_reader(*chunks):
+    it = iter(chunks)
+    return lambda n: next(it, b"")
+
+
+class FakeWsUpstream:
+    """A plain TCP server for 1 connection: reads the upgrade request, answers `head`, then echoes the bytes back."""
+
+    def __init__(self, head=b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                 b"Sec-WebSocket-Accept: x\r\n\r\n", echo=True):
+        import socket, threading
+        self.head, self.echo, self.request = head, echo, b""
+        self.srv = socket.create_server(("127.0.0.1", 0))
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        c, _ = self.srv.accept()
+        f = c.makefile("rb")
+        while (line := f.readline()) not in (b"\r\n", b""):
+            self.request += line
+        c.sendall(self.head)
+        while self.echo and (b := f.read1(4096)):
+            c.sendall(b)
+        c.close()
+
+    def connect(self, host, port, timeout):
+        import socket
+        self.connected = (host, port)
+        return socket.create_connection(self.srv.getsockname(), timeout=timeout)
+
+
+class WebSocketHandler(unittest.TestCase):
+    def open(self, upstream, key="k1", path="/modal/v1/listen?language=en"):
+        import os, socket, threading
+        from http.server import ThreadingHTTPServer
+        from unittest import mock
+        cp.TARGETS, cp.DEFAULT, cp.TIMEOUT, cp.COLD_WAIT, cp.WARM_SECONDS = T, "modal", 5, 2, 300
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), cp.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        p1 = mock.patch.object(cp, "connect", upstream.connect)
+        p2 = mock.patch.dict(os.environ, {"MODAL_API_KEY": "mk"})
+        p1.start(), p2.start()
+        self.addCleanup(p1.stop), self.addCleanup(p2.stop)
+        s = socket.create_connection(("127.0.0.1", srv.server_port), timeout=5)
+        self.addCleanup(s.close)
+        s.sendall((f"GET {path} HTTP/1.1\r\nHost: gw\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   f"Sec-WebSocket-Key: abc==\r\nSec-WebSocket-Version: 13\r\n"
+                   + (f"x-forwarded-authorization: Token {key}\r\n" if key else "") + "\r\n").encode())
+        f = s.makefile("rb")
+        head = b""
+        while (line := f.readline()) not in (b"\r\n", b""):
+            head += line
+        return s, f, head.decode()
+
+    def test_upgrade_passes_and_bytes_flow_both_ways(self):
+        up = FakeWsUpstream()
+        s, f, head = self.open(up)
+        self.assertTrue(head.startswith("HTTP/1.1 101"), head)
+        s.sendall(b"\x82\x02ab")
+        self.assertEqual(f.read(4), b"\x82\x02ab")
+        self.assertEqual(up.connected, ("ws--m.modal.run", 443))
+        req = up.request.decode()
+        self.assertTrue(req.startswith("GET /v1/listen?language=en HTTP/1.1"), req)
+        self.assertIn("Authorization: Bearer mk", req)
+        self.assertNotIn("k1", req)
+
+    def test_no_key_is_401_and_no_upstream_call(self):
+        up = FakeWsUpstream()
+        s, f, head = self.open(up, key="")
+        self.assertTrue(head.startswith("HTTP/1.1 401"), head)
+        self.assertIn("access-control-allow-origin: *", head.lower())
+        self.assertFalse(hasattr(up, "connected"))
+
+    def test_upstream_refusal_keeps_its_status(self):
+        up = FakeWsUpstream(head=b"HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nno key", echo=False)
+        s, f, head = self.open(up)
+        self.assertTrue(head.startswith("HTTP/1.1 401"), head)
+        self.assertIn("access-control-allow-origin: *", head.lower())
+
+    def test_no_handshake_answer_in_cold_wait_is_429(self):
+        import socket, threading
+        quiet = socket.create_server(("127.0.0.1", 0))  # accepts, never answers
+        self.addCleanup(quiet.close)
+
+        class Quiet(FakeWsUpstream):
+            def __init__(self):
+                pass
+        up = Quiet()
+        up.connect = lambda h, p, t: socket.create_connection(quiet.getsockname(), timeout=t)
+        s, f, head = self.open(up)
+        self.assertTrue(head.startswith("HTTP/1.1 429"), head)
+        self.assertIn("retry-after: 30", head.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

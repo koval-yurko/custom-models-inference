@@ -20,15 +20,12 @@ locals {
   contract_ops = toset(flatten([
     for path, item in local.contract_paths : [for m in keys(item) : "${m} ${path}" if contains(local.http_methods, m)]
   ]))
-  # The drift check: a gateway route or a direct path without a documented operation.
-  undocumented = sort(concat(
-    tolist(setsubtract(local.gateway_ops, local.contract_ops)),
-    [for path in keys(var.direct_paths) : "direct ${path}" if !contains(keys(local.contract_paths), path)],
-  ))
+  # The drift check: a gateway route without a documented operation.
+  undocumented = sort(setsubtract(local.gateway_ops, local.contract_ops))
 
   # Contract operations the gateway does not pass (a shared contract, for example) stay out.
   # Each {name} in a path becomes a path parameter here, so the contracts do not repeat them.
-  paths = merge({
+  paths = {
     for path, ms in local.gateway_paths : path => merge(
       { for m in ms : m => local.contract_paths[path][m] if contains(local.contract_ops, "${m} ${path}") },
       { for k, v in {
@@ -37,12 +34,7 @@ locals {
         }]
       } : k => v if length(v) > 0 },
     )
-    }, {
-    # A direct path: the contract path item with 1 server (the platform URL). The gateway servers do not apply.
-    for path, d in var.direct_paths : path => merge(try(local.contract_paths[path], {}), {
-      servers = [{ url = d.url, description = "${d.platform} (direct, not the gateway)", x-platform = d.platform }]
-    })
-  })
+  }
 
   openapi = {
     openapi = "3.0.3"
@@ -67,7 +59,6 @@ locals {
     paths    = local.paths
     components = {
       securitySchemes = merge(
-        merge([for c in local.contracts : try(c.components.securitySchemes, {})]...),
         { api_key = { type = "apiKey", in = "header", name = "x-api-key" } },
         var.bearer ? { bearer = { type = "http", scheme = "bearer", description = "The same API key as Authorization: Bearer <key> (OpenAI SDK api_key)." } } : {},
       )

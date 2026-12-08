@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 
+import listen_client as lc
 from listen_client import Transcript, finalize_latency, pending_from, speech_chunks
 
 SR = 16000
@@ -61,3 +62,17 @@ class ListenClientTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GatewayOnly(unittest.TestCase):
+    """The client calls the gateway only, never the platform: the gateway key and the gateway wake route."""
+
+    def test_headers_send_the_gateway_key(self):
+        from unittest import mock
+        with mock.patch.dict("os.environ", {"GATEWAY_API_KEY": "k1", "MODAL_PROXY_TOKEN_ID": "wk", "MODAL_PROXY_TOKEN_SECRET": "ws"}):
+            self.assertEqual(lc.headers(), {"x-api-key": "k1"})
+
+    def test_health_url_keeps_the_platform_prefix(self):
+        self.assertEqual(lc.health_url("wss://gw.dev/modal/v1/listen?language=en"), "https://gw.dev/modal/health")
+        self.assertEqual(lc.health_url("wss://gw.dev/v1/listen"), "https://gw.dev/health")
+        self.assertEqual(lc.health_url("ws://127.0.0.1:8080/v1/listen"), "http://127.0.0.1:8080/health")

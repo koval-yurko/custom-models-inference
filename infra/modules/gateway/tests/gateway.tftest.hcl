@@ -168,3 +168,24 @@ run "extra_path_to_another_backend_keeps_the_gateway_key" {
     error_message = "every path to the proxy (also an extra path such as the wake route) leaves the key check to the proxy"
   }
 }
+
+# A WebSocket path (STT-B /v1/listen) needs the backend protocol http/1.1 (research 16, platform spike).
+run "extra_path_protocol" {
+  command = apply
+
+  variables {
+    extra_paths = {
+      "/v1/listen"   = { backend_url = "https://proxy", methods = ["get"], deadline = 3600, proxy = true, protocol = "http/1.1" }
+      "/v1beta/file" = { backend_url = "https://api", methods = ["get"], deadline = 60 }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for k in ["/v1/listen", "/vertex/v1/listen"] : output.openapi.paths[k].get["x-google-backend"].protocol == "http/1.1"])
+    error_message = "an extra path with protocol sets it on its backend"
+  }
+  assert {
+    condition     = !contains(keys(output.openapi.paths["/v1beta/file"].get["x-google-backend"]), "protocol")
+    error_message = "a path without protocol has no protocol key (the other API configs stay the same)"
+  }
+}

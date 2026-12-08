@@ -61,7 +61,8 @@ module "cors_proxy" {
     { for a in distinct([for t in values(local.targets) : t.auth if t.auth != "google"]) : "${upper(a)}_API_KEY" => "${a}-api-key" },
     { API_KEY = "gateway-api-key" },
   )
-  timeout                       = "${max([for t in values(local.targets) : t.deadline]...)}s"
+  # A WebSocket stays open up to 1 hour (the gateway cuts it at 3,600 s).
+  timeout                       = "${max(concat([for t in values(local.targets) : t.deadline], length(var.websocket_routes) > 0 ? [3600] : [])...)}s"
   gateway_service_account_email = module.gateway.service_account_email
   extra_invokers                = var.proxy_invokers
   wake_path                     = var.wake ? var.spec.health_route : ""
@@ -82,7 +83,10 @@ module "gateway" {
   # Vertex AI routes no GET: the proxy sends POST {} instead and answers 429 (starting) or 200 (wake_path).
   extra_paths = merge(var.extra_paths, var.wake ? {
     (var.spec.health_route) = { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 300, proxy = true }
-  } : {})
+    } : {}, {
+    # WebSocket: the upgrade is a GET; the proxy checks the key and passes the bytes. Spike values: http/1.1, 3600 s.
+    for r in var.websocket_routes : r => { backend_url = module.cors_proxy.url, methods = ["get"], deadline = 3600, proxy = true, protocol = "http/1.1" }
+  })
 }
 
 # The REST API documentation of the gateway (only an output, no resource). It fails the plan when a gateway route has
@@ -98,7 +102,4 @@ module "api_docs" {
   platforms       = local.serving
   gateway_openapi = module.gateway.openapi
   contracts       = [for c in concat(["common"], var.api_docs.contracts) : "${path.module}/../../api/${c}.yaml"]
-  direct_paths = contains(local.serving, "modal") ? {
-    for p in var.api_docs.modal_paths : p => { url = local.all_targets.modal.url, platform = "modal" }
-  } : {}
 }

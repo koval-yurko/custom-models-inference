@@ -1,7 +1,7 @@
 """Every route of the engine is in the API document (Swagger UI).
 
 The document (infra/modules/api-docs) lists only what the deployment main.tf declares: spec.routes and health_route
-(gateway routes) and api_docs.modal_paths (routes that only Modal serves, for example the WebSocket /v1/listen). It
+(gateway routes) and websocket_routes (gateway WebSocket routes, for example /v1/listen). It
 takes the operations from the contract files in api_docs.contracts. A route that the engine serves but main.tf does
 not declare is missing from the document without an error, so this test compares the app with main.tf.
 """
@@ -40,14 +40,14 @@ class RoutesDocumentedTest(unittest.TestCase):
         self.ws = {r.path for r in app.routes if isinstance(r, APIWebSocketRoute)}
         tf = MAIN_TF.read_text()
         self.gateway = set(tf_list(tf, "routes")) | set(re.findall(r'health_route\s*=\s*"([^"]+)"', tf))
-        self.modal = set(tf_list(tf, "modal_paths"))
+        self.websocket = set(tf_list(tf, "websocket_routes"))
         self.documented = contract_paths(tf_list(tf, "contracts"))
 
     def test_http_routes_are_gateway_routes(self):
         self.assertEqual(self.http - self.gateway, set(), "add the route to spec.routes in main.tf")
 
-    def test_websocket_routes_are_modal_paths(self):
-        self.assertEqual(self.ws - self.modal, set(), "add the route to api_docs.modal_paths in main.tf")
+    def test_websocket_routes_are_gateway_routes(self):
+        self.assertEqual(self.ws - self.websocket, set(), "add the route to websocket_routes in main.tf")
 
     def test_every_route_has_a_contract(self):
         self.assertEqual((self.http | self.ws) - self.documented, set(),

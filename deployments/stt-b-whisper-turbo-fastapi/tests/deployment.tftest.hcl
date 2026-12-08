@@ -112,7 +112,7 @@ run "api_docs" {
     error_message = "the Swagger UI document has the GPU routes, the wake route, the live route and every STT API path, and 1 server per serving platform plus the default"
   }
   assert {
-    condition     = output.api_docs.paths["/v1/listen"].servers[0].url == "https://ws--stt-b-whisper-turbo-fastapi.modal.run" && keys(output.api_docs.paths["/v1/listen"].get.security[0]) == ["modal_key", "modal_secret"]
-    error_message = "the live route is on the Modal URL with the Modal proxy token, not on the gateway"
+    condition     = !contains(keys(output.api_docs.paths["/v1/listen"]), "servers") && !contains(keys(output.api_docs.paths["/v1/listen"].get), "security") && module.model.openapi.paths["/modal/v1/listen"].get["x-google-backend"].protocol == "http/1.1"
+    error_message = "the live route is on the gateway (its servers, the API key), never on the Modal URL"
   }
 }

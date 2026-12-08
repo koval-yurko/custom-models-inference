@@ -78,14 +78,14 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal gets the GET; for Vertex AI the proxy sends POST {}).
   wake = true
+  # Live STT (whisper_engine/listen.py): WebSocket on the gateway; the CORS proxy checks the API key and adds the Modal
+  # token. services/whisper_engine/tests/test_routes_documented.py fails when an engine route is not here or in spec.routes.
+  websocket_routes = ["/v1/listen"]
   # Swagger UI documentation (infra/api/): the GPU routes, the STT API paths (the STT-A files_paths.yaml) and the live route.
   api_docs = {
     title       = "STT-B Whisper turbo + speakers"
     description = "Whisper large-v3-turbo (faster-whisper, word timestamps) and Pyannote community-1 speaker diarization. The same contract as STT-A."
     contracts   = ["gemini-interactions", "openai-transcriptions", "stt-files", "live-listen"]
-    # The WebSocket /v1/listen has no gateway path: the document shows it with the Modal URL (whisper_engine/listen.py).
-    # tests/test_routes_documented.py fails when an engine route is not here or in spec.routes.
-    modal_paths = ["/v1/listen"]
   }
 
   spec = {

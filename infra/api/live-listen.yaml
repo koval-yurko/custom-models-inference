@@ -1,11 +1,11 @@
 # Live STT of STT-B: WebSocket /v1/listen, a subset of the Deepgram live protocol (whisper_engine/listen.py and
 # whisper_engine/live.py). Change this file with the route. Spec: docs/specs/2026-12-07-stt-b-live-mode-design.md.
-# The route has no gateway path: the client calls Modal directly. infra/modules/api-docs adds the Modal server to this
-# path (direct_paths), and the operation has its own security (the Modal proxy token, not the API key).
+# The client calls the gateway (websocket_routes of the model module). The CORS proxy checks the API key and passes
+# the connection to the platform with the platform credential. Clients never call the platform directly.
 # OpenAPI 3 has no WebSocket type: the document shows the upgrade request (GET, answer 101) and lists the messages.
 tags:
   - name: Live transcription
-    description: Live speech to text over 1 WebSocket (Deepgram live subset). Not on the gateway; call Modal directly.
+    description: Live speech to text over 1 WebSocket (Deepgram live subset), through the gateway.
 paths:
   /v1/listen:
     get:
@@ -13,9 +13,11 @@ paths:
       summary: Live transcription (WebSocket upgrade)
       operationId: listen
       description: |
-        **WebSocket.** Open `wss://<server>/v1/listen?<query>` with the headers `Modal-Key` and `Modal-Secret`
-        (the Modal proxy token). The gateway API key does not work here. **Try it out** cannot open a WebSocket:
-        use a WebSocket client, for example `websocat` or the Python `websockets` package.
+        **WebSocket.** Open `wss://<gateway host>/v1/listen?<query>` (or `/<platform>/v1/listen`) with the API key
+        as `x-api-key`, `Authorization: Bearer <key>` or `Authorization: Token <key>` (the Deepgram form). The
+        gateway closes a connection at 3,600 s (code 1006): treat every close as a drop and connect again.
+        **Try it out** cannot open a WebSocket: use a WebSocket client, for example `websocat` or the Python
+        `websockets` package.
 
         **Client to server**
         - Binary frames: 16-bit little-endian PCM, 16 kHz, mono. Any frame size (for example 100 ms = 3,200 bytes).
@@ -35,11 +37,9 @@ paths:
         (retry after a few seconds); 1011 a decode failed.
 
         **Cold start:** the first connection after an idle time starts a GPU container (1 to 4 minutes). The
-        upgrade waits during the start. Call `GET /health` first to wake the model. A live session uses the GPU
+        upgrade waits during the start; after 280 s without an answer it gets HTTP 429 (retry in 30 s). Call
+        `GET /health` first to wake the model. A live session uses the GPU
         for its full length (L4, about $0.80 per hour). A file job waits while a live decode runs (live first).
-      security:
-        - modal_key: []
-          modal_secret: []
       parameters:
         - name: language
           in: query
@@ -62,19 +62,10 @@ paths:
         "101":
           description: Switching Protocols. The WebSocket is open; the messages above follow.
         "401":
-          description: The Modal proxy token is missing or not valid (Modal answers before the container).
+          description: The API key is missing or not valid. The model does not start.
+        "429":
+          description: The model is starting (no upgrade answer in 280 s). Retry after `Retry-After` seconds.
 components:
-  securitySchemes:
-    modal_key:
-      type: apiKey
-      in: header
-      name: Modal-Key
-      description: The id part of the Modal proxy token (MODAL_PROXY_TOKEN_ID).
-    modal_secret:
-      type: apiKey
-      in: header
-      name: Modal-Secret
-      description: The secret part of the Modal proxy token (MODAL_PROXY_TOKEN_SECRET).
   schemas:
     ListenWord:
       type: object
