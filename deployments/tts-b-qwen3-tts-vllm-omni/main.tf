@@ -53,11 +53,13 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (answers at once when warm, waits for the start when cold).
   wake = true
-  # Swagger UI documentation (infra/api/).
+  # The stock vLLM-Omni WebSocket for text in parts: on the gateway; the CORS proxy checks the API key and adds the Modal token.
+  websocket_routes = ["/v1/audio/speech/stream"]
+  # Swagger UI documentation (infra/api/): the HTTP speech route and the WebSocket route.
   api_docs = {
     title       = "TTS-B Qwen3-TTS (voice clone)"
-    description = "Qwen3-TTS 1.7B Base on vLLM-Omni. Model name: `Qwen/Qwen3-TTS-12Hz-1.7B-Base`. No fixed voices: each request clones the voice of `ref_audio` with its transcript `ref_text`. A stream can run up to 3600 s."
-    contracts   = ["openai-speech"]
+    description = "Qwen3-TTS 1.7B Base on vLLM-Omni. Model name: `Qwen/Qwen3-TTS-12Hz-1.7B-Base`. No fixed voices: each request clones the voice of `ref_audio` with its transcript `ref_text`. A stream can run up to 3600 s. Text that arrives in parts (for example from an LLM) goes to the WebSocket `/v1/audio/speech/stream`."
+    contracts   = ["openai-speech", "speech-stream"]
   }
 
   spec = {
@@ -79,7 +81,10 @@ module "model" {
       # The image has no ENTRYPOINT (stock vllm/vllm-omni). The Base checkpoint clones a voice from ref_audio + ref_text.
       command = [
         "vllm", "serve", "/models/${local.model_dir}/base", "--omni", "--host", "0.0.0.0", "--port", "8080",
-        "--trust-remote-code", "--served-model-name", local.served_model, "--stage-overrides", jsonencode(local.stage_overrides),
+        "--trust-remote-code", "--served-model-name", local.served_model,
+        # Modal closes a WebSocket at once when the server accepts permessage-deflate, and browsers always ask for it.
+        "--disable-websocket-compression",
+        "--stage-overrides", jsonencode(local.stage_overrides),
       ]
       workdir = "/app"
       volume  = "tts-b-weights"

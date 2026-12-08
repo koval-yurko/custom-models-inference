@@ -18,7 +18,7 @@ Changes that the integration needs:
 
 - A thin own image `tts-b-qwen3-tts-vllm-omni:<tag>` (`FROM vllm/vllm-omni:v0.34.0`), because `platform-modal` accepts only own images (see "Image").
 - 1 checkpoint per server: use **Base** (voice cloning). The 9 fixed voices of CustomVoice are not available on the same server (see "Checkpoint").
-- WebSocket streaming is not possible through our gateway. HTTP streaming (`stream_format: "audio"`) is the streaming path (see "Streaming").
+- WebSocket streaming was not possible through our gateway (since 2026-12-08 it is: see "Streaming"). HTTP streaming (`stream_format: "audio"`) is the streaming path (see "Streaming").
 
 ## vLLM-Omni facts
 
@@ -87,7 +87,7 @@ HTTP (`POST /v1/audio/speech`) [1]:
 - The recipe example sends `stream: true` with `pcm` and no `stream_format` [2]. By the rule above, that gives SSE, not raw PCM. Always set `stream_format`.
 - For Base, `non_streaming_mode` defaults to `false`, so the talker streams its codec frames. For CustomVoice it defaults to `true`.
 
-WebSocket (`/v1/audio/speech/stream`) [1]: the client sends `session.config`, then `input.text` parts, then `input.done`. The server sends `audio.start`, binary audio frames and `audio.done` per sentence. This is the path for an LLM that writes text bit by bit. Our path (API Gateway, then the CORS proxy on Cloud Run) is HTTP only, so WebSocket works only on the Modal URL directly. Leave it out of the first version.
+WebSocket (`/v1/audio/speech/stream`) [1]: the client sends `session.config`, then `input.text` parts, then `input.done`. The server sends `audio.start`, binary audio frames and `audio.done` per sentence. This is the path for an LLM that writes text bit by bit. Our path (API Gateway, then the CORS proxy on Cloud Run) is HTTP only, so WebSocket works only on the Modal URL directly. Leave it out of the first version. Update (2026-12-08): the CORS proxy now carries a WebSocket (research 16, route R1). The route is on the gateway with the API key (`websocket_routes`), as the STT-B `/v1/listen`. The server needs `--disable-websocket-compression`. See the deployment README, "Test", steps 5 to 7. Measured on 2026-12-08: the server closes a connection after 30 s without a message, and an empty `input.text` every 20 s keeps it open. On the first request after a cold start, Modal closed the connection during the compile (about 35 s with no data) in 3 of 4 tests. The proxy logs each WebSocket close with its side and code.
 
 Latency: the model card says "end-to-end synthesis latency as low as 97ms" [6]. It names no hardware and no model size. vLLM-Omni gives no Qwen3-TTS time to first audio. The spike measures it.
 

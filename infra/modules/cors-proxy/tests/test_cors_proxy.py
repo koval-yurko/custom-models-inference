@@ -447,9 +447,27 @@ class WebSocketHelpers(unittest.TestCase):
         import socket
         a, b = socket.socketpair()
         src = io_reader(b"hello", b"world")
-        cp.pipe(src, a)
+        stats = cp.pipe(src, a)
+        self.assertEqual(stats["bytes"], 10)
+        self.assertEqual((stats["end"], stats["close"]), ("eof", None))
         self.assertEqual(b.recv(100), b"helloworld")
         self.assertEqual(b.recv(100), b"")  # the write side of a is shut down
+        a.close(), b.close()
+
+
+    def test_close_code_server_and_masked_client_frames(self):
+        self.assertEqual(cp.close_code(b"\x88\x02\x03\xe8"), "1000")  # server: unmasked
+        self.assertEqual(cp.close_code(b"\x88\x06\x03\xe8idle"), "1000 idle")  # with a reason
+        mask = b"\x01\x02\x03\x04"
+        payload = bytes(x ^ mask[i % 4] for i, x in enumerate(b"\x03\xf3"))  # 1011
+        self.assertEqual(cp.close_code(b"\x88\x82" + mask + payload), "1011")
+        for chunk in (b"", b"\x81\x02hi", b"\x88\x00", b"\x88\x82\x01\x02"):
+            self.assertIsNone(cp.close_code(chunk))
+
+    def test_pipe_reports_the_close_code(self):
+        import socket
+        a, b = socket.socketpair()
+        self.assertEqual(cp.pipe(io_reader(b"\x82\x01x", b"\x88\x02\x03\xe9"), a)["close"], "1001")
         a.close(), b.close()
 
 

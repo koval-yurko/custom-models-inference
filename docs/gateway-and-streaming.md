@@ -97,7 +97,7 @@ Limits: the `deadline` ends the stream when it passes. It must not be longer tha
 
 ## WebSocket (measured 2026-12-06)
 
-A streaming gateway also carries a WebSocket (Public Preview). A CPU spike measured it: research `docs/research/16-streaming-stt-websocket.md`, section "Evidence: platform spike". STT-B uses it for the live route `/v1/listen` (`websocket_routes` of the `model` module).
+A streaming gateway also carries a WebSocket (Public Preview). A CPU spike measured it: research `docs/research/16-streaming-stt-websocket.md`, section "Evidence: platform spike". STT-B uses it for the live route `/v1/listen`, and TTS-B for `/v1/audio/speech/stream` (`websocket_routes` of the `model` module).
 
 | Item | Result |
 |---|---|

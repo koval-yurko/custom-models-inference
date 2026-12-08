@@ -4,6 +4,7 @@ Text to speech with voice cloning and streamed audio. The server is the stock `v
 
 - API: OpenAI `POST /v1/audio/speech` with the vLLM-Omni fields. The Base checkpoint has no fixed voices: each request clones the voice of `ref_audio` (a `data:audio/wav;base64,...` URL) with its transcript `ref_text`.
 - Streaming: `"stream": true, "stream_format": "audio", "response_format": "pcm"` gives raw 16-bit mono PCM at 24 kHz. The gateway has streaming (`scripts/gateway-streaming.py`). A stream can run up to 3600 s (the gateway deadline, the proxy timeout and the Modal function timeout).
+- WebSocket: `wss://<gateway host>/v1/audio/speech/stream` (or `/modal/v1/audio/speech/stream`), the stock vLLM-Omni route for text that arrives in parts (for example from an LLM). The client sends `session.config`, `input.text` parts and `input.done`; the server sends `audio.start`, binary PCM frames, `audio.done` and `session.done`. The protocol is in `infra/api/speech-stream.yaml` (Swagger UI). Use the gateway API key, as for the HTTP routes (`x-api-key` or `Authorization: Bearer`). The CORS proxy checks the key and passes the connection to Modal (`websocket_routes`, as the STT-B `/v1/listen`). The gateway closes a connection at 3,600 s. The server closes a connection after 30 s without a message. The server runs with `--disable-websocket-compression`, because Modal closes a WebSocket at once when the server accepts `permessage-deflate`.
 - Wake-up: `GET /health` on the gateway. When a container runs, it answers at once. When none runs, Modal starts one and the call waits (2.5 to 3.5 minutes). The UI calls it only when the user clicks `Wake up` on the TTS-B tab, and shows the status there.
 - Parallel requests: 1 container takes 10 requests at the same time (`max_inputs = 10`). 10 streams stayed faster than real time on 1 A10.
 - GPU: L4 first, then A10 or A10G. About $1.10/h on an A10 with 4 cores and 32 GiB (about $1.55/h in total). It scales to 0 after 300 s without a request.
@@ -93,6 +94,23 @@ KEY=$(terraform -chdir=infra/core output -raw api_key)   # shared key for all ga
      --data @/tmp/tts-b-stream.json -o /tmp/tts-b.pcm -w '%{http_code} first byte %{time_starttransfer}s, total %{time_total}s\n'
    ```
    The first call after a cold start is 1 buffered answer (see the limits above). Call the wake-up route first.
+5. WebSocket through the gateway. The test client sends the text word by word with `split_granularity: sentence`, and writes the audio to `/tmp/tts-b-ws.wav`. It reads the key from the env `GATEWAY_API_KEY` and does not print it. Expected: `audio.start`, `audio.done` with `"error": false` for each sentence, then `session.done`, and exit code 0. Call the wake-up route first: a cold connection waits for the container. Measured on 2026-12-08: warm, the first audio came 1.5 s after `session.config`. On the first request after a cold start, it came after 38 s (the model compiles once per container).
+   ```sh
+   GATEWAY_API_KEY=$KEY uv run --with websockets python deployments/tts-b-qwen3-tts-vllm-omni/ws_client.py \
+     --url "${GW/https/wss}/modal/v1/audio/speech/stream" --ref /tmp/ref.wav --ref-text "Hello, my name is Sam. I am testing a new voice model today."
+   afplay /tmp/tts-b-ws.wav
+   ```
+6. WebSocket idle time. The server closes a connection after 30 s without a message (see the contract, "Keep-alive"). With `--idle 45`, the client waits 45 s after `session.config` before the text. Expected: `--keepalive none` gets `Idle timeout` and exit code 1. `--keepalive empty` (an empty `input.text` every 20 s) gets the audio and exit code 0.
+   ```sh
+   for k in none empty; do GATEWAY_API_KEY=$KEY uv run --with websockets python deployments/tts-b-qwen3-tts-vllm-omni/ws_client.py \
+     --url "${GW/https/wss}/modal/v1/audio/speech/stream" --ref /tmp/ref.wav \
+     --ref-text "Hello, my name is Sam. I am testing a new voice model today." --idle 45 --keepalive $k; done
+   ```
+7. A WebSocket closed early (the client prints `closed early: code ...`). Read the proxy logs. The line `websocket closed` shows which side ended first, and the close code and reason of each side (`infra/README.md`, "CORS proxy").
+   ```sh
+   gcloud logging read 'resource.labels.service_name="tts-b-qwen3-tts-proxy" AND textPayload:"websocket"' --freshness=1h --format='value(timestamp,textPayload)'
+   ```
+   On the first request after a cold start, Modal can close the connection while the model compiles (about 35 s). Then connect again and send the text again.
 
 ## Check scale to zero
 

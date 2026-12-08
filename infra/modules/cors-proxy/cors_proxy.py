@@ -169,17 +169,37 @@ def connect(host, port, timeout):
                                                     server_hostname=host)
 
 
-def pipe(read, sock):
-    """Copy read(n) chunks to sock until the source ends, then end the write side of sock (the peer sees the close)."""
+def close_code(chunk):
+    """The status code and reason text of a WebSocket close frame at the start of chunk (masked or not), else None.
+    shortcut: reads only a close frame that starts a chunk (a peer sends it in its own write); parse frames if it misses."""
+    size = chunk[1] & 0x7F if len(chunk) > 1 else 0
+    if len(chunk) < 4 or chunk[0] != 0x88 or not 2 <= size <= 125:
+        return None
+    mask, data = (chunk[2:6], chunk[6:6 + size]) if chunk[1] & 0x80 else (b"\0\0\0\0", chunk[2:2 + size])
+    if len(mask) < 4 or len(data) < 2:
+        return None
+    data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))  # client to server frames are masked
+    return f"{(data[0] << 8) | data[1]} {data[2:].decode('utf-8', 'replace')}".rstrip()
+
+
+def pipe(read, sock, start=None):
+    """Copy read(n) chunks to sock until the source ends, then end the write side of sock (the peer sees the close).
+    Returns what the log needs: bytes, how and when (seconds after start) the source ended, its close code."""
+    start = start or time.time()
+    n, end, code = 0, "eof", None
     try:
         while chunk := read(65536):
+            n += len(chunk)
+            code = close_code(chunk) or code
             sock.sendall(chunk)
-    except (OSError, ValueError):  # the other side closed
-        pass
+    except (OSError, ValueError) as e:  # the other side closed
+        end = f"{type(e).__name__}: {e}"
+    at = time.time() - start
     try:
         sock.shutdown(socket.SHUT_WR)
     except OSError:
         pass
+    return {"bytes": n, "end": end, "at": round(at, 1), "close": code}
 
 
 class H(BaseHTTPRequestHandler):
@@ -245,11 +265,17 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b"".join(head) + b"\r\n")
         up.settimeout(None)
         self.connection.settimeout(None)
-        back = threading.Thread(target=pipe, args=(f.read1, self.connection), daemon=True)
+        # 1 log line per connection, to find who ended an early close (the query string stays out of the log).
+        start, out = time.time(), {}
+        print(f"{pid} websocket open {u.path}", file=sys.stderr)
+        back = threading.Thread(target=lambda: out.update(pipe(f.read1, self.connection, start)), daemon=True)
         back.start()
-        pipe(self.rfile.read1, up)
+        client = pipe(self.rfile.read1, up, start)
         back.join(10)
         up.close()
+        first = "client" if not out or client["at"] <= out["at"] else "platform"
+        print(f"{pid} websocket closed {u.path} after {time.time() - start:.1f}s, first end: {first}; "
+              f"client->platform {client}; platform->client {out or 'still open after 10 s'}", file=sys.stderr)
 
     def forward(self, method):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if method == "POST" else None

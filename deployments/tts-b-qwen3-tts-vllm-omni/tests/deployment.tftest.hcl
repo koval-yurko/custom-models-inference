@@ -33,6 +33,10 @@ run "modal_app" {
     error_message = "vllm serve --omni on the Base checkpoint that modal.py fills into base/"
   }
   assert {
+    condition     = contains(output.modal.command, "--disable-websocket-compression")
+    error_message = "Modal closes a WebSocket at once when the server accepts permessage-deflate (research 16, fact 4)"
+  }
+  assert {
     condition     = jsondecode(element(output.modal.command, length(output.modal.command) - 1))["0"].gpu_memory_utilization == 0.4
     error_message = "the stage overrides are the last argument, as JSON"
   }
@@ -46,8 +50,8 @@ run "gateway" {
   command = apply
 
   assert {
-    condition     = toset(keys(module.model.openapi.paths)) == toset(["/v1/audio/speech", "/modal/v1/audio/speech", "/health", "/modal/health"])
-    error_message = "the speech route and the wake route (GET /health), old paths and /modal/"
+    condition     = toset(keys(module.model.openapi.paths)) == toset(["/v1/audio/speech", "/modal/v1/audio/speech", "/health", "/modal/health", "/v1/audio/speech/stream", "/modal/v1/audio/speech/stream"])
+    error_message = "the speech route, the WebSocket route and the wake route (GET /health), old paths and /modal/"
   }
   assert {
     condition     = keys(module.model.openapi.paths["/health"]) == ["get", "options"] && module.model.openapi.paths["/v1/audio/speech"].post["x-google-backend"].deadline == 3600
@@ -89,7 +93,11 @@ run "api_docs" {
   command = apply
 
   assert {
-    condition     = keys(output.api_docs.paths) == ["/health", "/v1/audio/speech"] && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
-    error_message = "the Swagger UI document has the speech route and the wake route, without the voice list (TTS-B has no fixed voices)"
+    condition     = keys(output.api_docs.paths) == ["/health", "/v1/audio/speech", "/v1/audio/speech/stream"] && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
+    error_message = "the Swagger UI document has the speech route, the WebSocket route and the wake route, without the voice list (TTS-B has no fixed voices)"
+  }
+  assert {
+    condition     = !contains(keys(output.api_docs.paths["/v1/audio/speech/stream"]), "servers") && !contains(keys(output.api_docs.paths["/v1/audio/speech/stream"].get), "security") && module.model.openapi.paths["/modal/v1/audio/speech/stream"].get["x-google-backend"].protocol == "http/1.1"
+    error_message = "the WebSocket route is on the gateway (its servers, the API key), never on the Modal URL"
   }
 }

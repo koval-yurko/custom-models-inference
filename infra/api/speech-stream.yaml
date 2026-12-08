@@ -1,0 +1,108 @@
+# Streaming text input TTS of TTS-B: WebSocket /v1/audio/speech/stream of the stock vLLM-Omni v0.34.0 server
+# (docs/serving/speech_api.md, "Streaming Text Input (WebSocket)"; vllm_omni/entrypoints/openai/serving_speech_stream.py).
+# Change this file when the image tag of TTS-B changes the protocol.
+# The client calls the gateway (websocket_routes of the model module). The CORS proxy checks the API key and passes
+# the connection to the platform with the platform credential. Clients never call the platform directly.
+# OpenAPI 3 has no WebSocket type: the document shows the upgrade request (GET, answer 101) and lists the messages.
+tags:
+  - name: Streaming text input
+    description: Text to speech over 1 WebSocket, for text that arrives in parts (for example from an LLM), through the gateway.
+paths:
+  /v1/audio/speech/stream:
+    get:
+      tags: [Streaming text input]
+      summary: Streaming text input TTS (WebSocket upgrade)
+      operationId: speechStream
+      description: |
+        **WebSocket.** Open `wss://<gateway host>/v1/audio/speech/stream` (or `/<platform>/v1/audio/speech/stream`)
+        with the API key as `x-api-key` or `Authorization: Bearer <key>`. The gateway closes a connection at 3,600 s
+        (code 1006). **Try it out** cannot open a WebSocket: use a WebSocket client, for example `websocat` or the
+        Python `websockets` package.
+
+        **Client to server** (JSON text frames)
+        - `{"type": "session.config", ...}`: the first message (schema `SpeechStreamConfig`). The fields of
+          `POST /v1/audio/speech` without `input`, `stream` and `stream_format`. Send it again between 2 utterances
+          to change the voice or the format. It sticks for the next utterances.
+        - `{"type": "input.text", "text": "..."}`: a part of the text. Any size.
+        - `{"type": "input.done"}`: the end of 1 utterance. The server speaks the rest and keeps the connection open.
+        - `{"type": "session.close"}`: close the connection.
+
+        **Server to client**
+        - `audio.start` (schema `SpeechStreamAudioStart`): 1 synthesis request starts.
+        - Binary frames: the audio. With `stream_audio: true` and `response_format: pcm`: raw 16-bit little-endian
+          PCM, mono, 24 kHz, in many parts. With `stream_audio: false`: 1 audio file per request.
+        - `audio.done` (schema `SpeechStreamAudioDone`): the request is complete. `error: true` means it failed.
+        - `{"type": "session.done", "utterance_index": 0, "total_sentences": 1}`: all requests of the utterance
+          ended. It does not mean success: check `error` and `audio.done.error`.
+        - `{"type": "error", "message": "..."}`: a protocol, limit or synthesis error.
+
+        **Requests per utterance:** `split_granularity: none` (default) speaks all text up to `input.done` as 1
+        request. `sentence` or `clause` starts a request at each sentence or clause end, so the first audio comes
+        before `input.done`. Each request is independent, so the voice can change a little between parts.
+
+        **Timeouts:** the server closes the connection when `session.config` does not come in 10 s, or when no
+        message comes for 30 s (also between 2 utterances). It first sends `{"type": "error", "message": "Idle
+        timeout: no message received"}`, then closes with code 1000. Time while the server makes audio does not
+        count. WebSocket ping frames do not count. The gateway and the Modal function stop a connection after
+        3,600 s.
+
+        **Keep-alive:** to keep an idle connection open (for example while an LLM thinks), send
+        `{"type": "input.text", "text": ""}` every 20 s. It does not start an utterance or a synthesis. Use it only
+        with `text_input_mode: buffered` (the default). `session.config` sent again also works, but it sends and
+        checks `ref_audio` each time. Tested on 2026-12-08: both kept a connection open for 45 s of idle time.
+
+        **Cold start:** the first connection after an idle time starts a GPU container (2.5 to 3.5 minutes). The
+        upgrade waits during the start; after 280 s without an answer it gets HTTP 429 (retry in 30 s). Call
+        `GET /health` first to wake the model. 1 connection
+        uses 1 of the 10 parallel places of the container (Modal `max_inputs`).
+
+        **First request after a cold start:** the model compiles for about 35 s, and sends nothing in that time.
+        On 2026-12-08, Modal closed the connection (code 1000, no audio) during this compile in 3 of 4 tests. A
+        client that gets a close before `session.done` must connect again and send the text again. A warm
+        container did not show this.
+      responses:
+        "101":
+          description: Switching Protocols. The WebSocket is open; the messages above follow.
+        "401":
+          description: The API key is missing or not valid. The model does not start.
+        "429":
+          description: The model is starting (no upgrade answer in 280 s). Retry after `Retry-After` seconds.
+components:
+  schemas:
+    SpeechStreamConfig:
+      type: object
+      description: The first message. Also takes the other fields of SpeechRequest (except input, stream, stream_format).
+      required: [type, ref_audio, ref_text]
+      properties:
+        type: { type: string, enum: [session.config] }
+        model: { type: string, example: Qwen/Qwen3-TTS-12Hz-1.7B-Base }
+        ref_audio: { type: string, description: "A data URL of a 5 to 10 s clip of the voice (1 string)." }
+        ref_text: { type: string, description: The exact words of `ref_audio`. }
+        language: { type: string, example: English }
+        response_format: { type: string, enum: [wav, pcm, mp3, flac, opus], default: wav, description: "Use pcm with stream_audio." }
+        stream_audio: { type: boolean, default: false, description: "true: send the audio of each request in many PCM parts." }
+        split_granularity: { type: string, enum: [none, sentence, clause], default: none }
+        text_input_mode:
+          type: string
+          enum: [buffered, commitment]
+          default: buffered
+          description: "commitment: start a request at each safe sentence end (only language Chinese or English, split_granularity none)."
+        seed: { type: integer }
+    SpeechStreamAudioStart:
+      type: object
+      properties:
+        type: { type: string, enum: [audio.start] }
+        utterance_index: { type: integer }
+        sentence_index: { type: integer }
+        sentence_text: { type: string }
+        format: { type: string, example: pcm }
+        sample_rate: { type: integer, example: 24000 }
+        channels: { type: integer, example: 1 }
+    SpeechStreamAudioDone:
+      type: object
+      properties:
+        type: { type: string, enum: [audio.done] }
+        utterance_index: { type: integer }
+        sentence_index: { type: integer }
+        total_bytes: { type: integer }
+        error: { type: boolean }
