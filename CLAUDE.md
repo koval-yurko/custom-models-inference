@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Terraform-only infrastructure for serving open-weight models (LLM, TTS, later STT) as private, scale-to-zero Cloud Run v2 services on GCP (`us-central1`). The only application code is the static test UI in `ui/` (React + Vite, see below). Research and design decisions are in `docs/research/` and `docs/specs/` (design + plan files, dated). Read the relevant spec before changing behaviour.
+Terraform-only infrastructure for serving open-weight models (LLM, TTS, later STT) as private, scale-to-zero Cloud Run v2 services on GCP (`us-central1`). The only application code is the static test UI in `ui/` (React + Vite, see below). Research and design decisions are in `docs/research/` and `docs/specs/` (design + plan files, dated). Read the relevant spec before changing behaviour. A research card makes 1 file in `docs/research/` (system design and numbered decision questions, no separate ADR or system-design page): use the project skill `research-doc`.
 
 ## Architecture
 
