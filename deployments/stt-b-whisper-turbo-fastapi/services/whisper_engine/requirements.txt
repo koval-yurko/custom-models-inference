@@ -9,5 +9,7 @@ torchcodec==0.8.1
 google-cloud-storage==3.17.1
 fastapi==0.165.0
 uvicorn==0.55.0
+# uvicorn serves WebSocket (/v1/listen) only with a WebSocket library; without it, the upgrade gets 404.
+websockets==17.4
 # FastAPI reads the multipart form of POST /v1/audio/transcriptions with it (request.form()).
 python-multipart==0.0.34

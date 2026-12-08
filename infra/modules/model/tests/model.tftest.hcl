@@ -336,3 +336,60 @@ run "no_wake_by_default" {
     error_message = "without wake, /health stays private"
   }
 }
+
+# A route that only Modal serves (the WebSocket /v1/listen) is in the API document with the Modal URL as its server.
+run "modal_direct_docs" {
+  command = apply
+
+  variables {
+    name       = "stt-b-whisper-turbo-fastapi"
+    gateway_id = "stt-b-whisper-turbo-fastapi"
+    platforms  = ["modal", "vertex"]
+    spec = {
+      image        = { own = "stt-b-whisper-turbo-fastapi:0.2.4" }
+      args         = []
+      health_route = "/health"
+      routes       = ["/v1beta/interactions"]
+      gpu          = "L4"
+      weights      = { hf_repo = "pyannote/speaker-diarization-community-1", gcs_dir = "stt-b" }
+    }
+    platform_options = {
+      modal  = { workspace = "ws", command = ["python3", "-m", "whisper_engine.main"] }
+      vertex = { predict_route = "/v1beta/interactions" }
+    }
+    api_docs = { title = "STT-B", contracts = ["gemini-interactions", "live-listen"], modal_paths = ["/v1/listen"] }
+  }
+
+  assert {
+    condition     = output.api_docs.paths["/v1/listen"].servers[0].url == "https://ws--stt-b-whisper-turbo-fastapi.modal.run"
+    error_message = "a Modal-only route gets the Modal URL as its server"
+  }
+}
+
+run "modal_direct_docs_without_modal" {
+  command = apply
+
+  variables {
+    name       = "stt-b-whisper-turbo-fastapi"
+    gateway_id = "stt-b-whisper-turbo-fastapi"
+    platforms  = ["modal", "vertex"]
+    spec = {
+      image        = { own = "stt-b-whisper-turbo-fastapi:0.2.4" }
+      args         = []
+      health_route = "/health"
+      routes       = ["/v1beta/interactions"]
+      gpu          = "L4"
+      weights      = { hf_repo = "pyannote/speaker-diarization-community-1", gcs_dir = "stt-b" }
+    }
+    platform_options = {
+      modal  = { workspace = "ws", command = ["python3", "-m", "whisper_engine.main"], serve = false }
+      vertex = { predict_route = "/v1beta/interactions" }
+    }
+    api_docs = { title = "STT-B", contracts = ["gemini-interactions", "live-listen"], modal_paths = ["/v1/listen"] }
+  }
+
+  assert {
+    condition     = !contains(keys(output.api_docs.paths), "/v1/listen")
+    error_message = "a Modal-only route is not in the document when Modal does not serve"
+  }
+}

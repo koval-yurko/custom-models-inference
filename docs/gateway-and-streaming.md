@@ -94,3 +94,20 @@ flowchart LR
 | TTS | raw PCM chunks, played at once | `ui/src/panels/Tts.tsx` |
 
 Limits: the `deadline` ends the stream when it passes. It must not be longer than the Cloud Run request timeout. Streaming gateways have no custom domain during the preview.
+
+## WebSocket (measured 2026-12-06)
+
+A streaming gateway also carries a WebSocket (Public Preview). A CPU spike measured it: research `docs/research/16-streaming-stt-websocket.md`, section "Evidence: platform spike". No deployment uses it yet. The live STT design (`docs/specs/2026-12-07-stt-b-live-mode-design.md`) is the first user.
+
+| Item | Result |
+|---|---|
+| Backend settings that worked | `protocol: http/1.1`, `deadline: 3600.0`, `path_translation: CONSTANT_ADDRESS`, `jwt_audience` = the Cloud Run URL |
+| API key on the upgrade | Checked in the `x-api-key` header and in `?key=`. No key: HTTP 401. Wrong key: HTTP 400 |
+| Backend | A private Cloud Run service (`run.invoker` for the gateway service account). A path with `security: []` also works, so the backend can check the key itself |
+| Handshake | 0.3 to 0.7 s with a warm Cloud Run instance |
+| Connection length | The gateway closes the connection at 3,600 s |
+
+Warning: the close at 3,600 s has code 1006 and no close frame. A client sees the same thing as a network drop. So a client must reconnect after every close, and must not lose or repeat data.
+
+The CORS proxy (`infra/modules/cors-proxy/`) does not carry a WebSocket. It handles only request and response.
+

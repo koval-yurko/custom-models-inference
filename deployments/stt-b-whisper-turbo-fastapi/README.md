@@ -14,20 +14,25 @@ Speech to text with a speaker for each word: faster-whisper (Whisper large-v3-tu
 deployments/stt-b-whisper-turbo-fastapi/
   *.tf, deploy.yaml, tests/          Terraform: model facade (Modal, Vertex AI, Runpod, gateway, CORS proxy), alerts
   services/whisper_engine/
-    whisper_engine/main.py           starts the STT-A app with the STT-B pipeline and the Whisper language codes
+    whisper_engine/main.py           starts the STT-A app with the STT-B pipeline, the Whisper language codes and /v1/listen
+    whisper_engine/live.py           live commit policy: partials, finals, LocalAgreement-2, Deepgram-shaped Results
+    whisper_engine/listen.py         the live WebSocket route /v1/listen (live decodes outside the file lock)
+    whisper_engine/priority.py       live first: a file job waits at its next Whisper window or Pyannote batch while a live decode runs
     whisper_engine/pipeline.py       decode, Whisper, Pyannote, join; timings per step
     whisper_engine/logic.py          pure rules: the join of words and turns, the language codes
     whisper_engine/models.py         the real models (faster-whisper, Pyannote); needs the GPU
     tests/, Dockerfile, cloudbuild.yaml, requirements.txt
+  spike/                             live mode spike tools (Modal WebSocket check, test adapter); not in the image
 ```
 
-Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI.
+Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI and `test_live` without NumPy.
 
 | Route | Body | Answer |
 |---|---|---|
 | `GET /health` (private) | - | `200` when the models are loaded, `503` while they load |
 | `POST /v1beta/interactions` | The STT-A body (Gemini Interactions). Extra: `transcription_config.vad` (bool) | `output_text`, `word_info` annotations with `speaker`, `language`, `audio_seconds`, `timings` (`decode`, `asr`, `diarize`, `join` in seconds), `setup` |
 | `POST /v1/audio/transcriptions` | OpenAI multipart form: `file` (at most 25 MB), `model`, `language`?, `response_format` (`json` or `verbose_json`), `timestamp_granularities[]`?, `diarize`? (extension) | `text`, `language` (Whisper code), `duration`, `segments[]` (`start`, `end`, `text`; `speaker` with `diarize=true`) |
+| `WebSocket /v1/listen` (Modal only) | Query `language` (a Whisper code or `multi`, the default), `interim_results`, `encoding=linear16`, `sample_rate=16000`, `channels=1`. Binary frames: 16-bit PCM. Text frames: `Finalize`, `CloseStream`, `KeepAlive` | `Status ready`, Deepgram-shaped `Results` (partials and finals with word times), `Metadata`, `Reconnect` at 3,540 s. Close codes: 4400 bad parameters, 1013 models loading, 1000 after `CloseStream`. URL: `wss://<MODAL_PROFILE>--stt-b-whisper-turbo-fastapi.modal.run/v1/listen` with the headers `Modal-Key` and `Modal-Secret` (the Modal proxy token); there is no gateway path yet. Swagger UI shows it (contract `infra/api/live-listen.yaml`, server = the Modal URL). Live first: a file job waits while a live decode runs. Design: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md) |
 | `POST /predict` | `{"instances": [{"audio_uri": "gs://<project_id>-stt-audio/...", "language"?: "en"}], "parameters": {"diarization"?: true, "vad"?: false, "word_timestamps"?: true}}` | `{"predictions": [<the /v1beta/interactions answer>]}` |
 
 Limits: 1 instance per request, 30 minutes of audio, 8 speakers. `audio_uri` and `file_uri` must be in the bucket `<project_id>-stt-audio` (`gs://` or a signed `https://storage.googleapis.com/` URL). A `gs://` path works only on Vertex AI: Modal and Runpod have no GCP credentials, so they need a signed URL.
@@ -48,7 +53,7 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ```sh
    gcloud builds submit deployments \
      --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.1 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.4 --region=$GCP_REGION
    ```
    The build fails early when CTranslate2 cannot find a CUDA or cuDNN library (Dockerfile, `ldd` check).
 3. Check, then apply.
@@ -102,6 +107,52 @@ PY
 Expected: `200`, `language`, `duration`, `text` and `segments[]` with `start`, `end` and `text` in seconds from the file start. A bad `language` (for example `xx`) or a file that does not decode gives `400` with an OpenAI error body. Contract: `infra/api/openai-transcriptions.yaml`.
 
 The files flow: `POST $GW/modal/v1beta/files/<file id>/transcribe` (or `$GWA`) with `{"diarization": true, "model": "stt-b"}` (STT-A README, "Test").
+
+## Live mode spike (gates 3 to 7)
+
+The spike measures the live route `/v1/listen` on Modal before the rest of the live mode is built (spec: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md), "Build order and gates"). It needs image `0.2.4` on Modal (Deploy, steps 2 to 4, `--platform modal` only).
+
+Warning: the spike starts the Modal L4 container. The cost is about $2 in total (about $1.31 per hour with the container, less than 1 hour of GPU time). Get the user's go first.
+
+The test adapter `spike/listen_client.py` talks to Modal directly with the Modal proxy token from `.env`. It loads `.env` itself and never prints the token. It wakes the model, keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. Without `--url`, it uses the STT-B Modal URL of the workspace `MODAL_PROFILE`.
+
+Test audio (not committed): 16 kHz mono 16-bit WAV files in `/tmp/live/`.
+
+- `phrase.wav`: 1 phrase of about 3 s, with silence after it (gate 3).
+- `uk.wav`, `ru.wav`, `pl.wav`, `en.wav`: 1 phrase of 3 s or more in each language (gate 5).
+- `meeting.wav`: a 10 min recording with pauses (gates 4 and 6).
+- A 30 min recording in the STT-A files bucket (gate 7, the files flow in "Test").
+
+Convert a recording: `ffmpeg -i <in> -ar 16000 -ac 1 -c:a pcm_s16le /tmp/live/<out>.wav`.
+
+Run from `deployments/stt-b-whisper-turbo-fastapi`. Let the container scale to 0 (5 min with no call) before gate 4, because gate 4 measures a cold start. Run gate 4 first, then the others while the container is warm.
+
+```sh
+C="uv run --with websockets --with numpy python spike/listen_client.py"
+$C --gate 4 --wav /tmp/live/meeting.wav --report /tmp/live/gate4.json
+$C --gate 3 --wav /tmp/live/phrase.wav --language en --report /tmp/live/gate3.json
+for l in uk ru pl en; do $C --gate 5 --wav /tmp/live/$l.wav --report /tmp/live/gate5-$l.json; done
+$C --gate 6 --wav /tmp/live/meeting.wav --drops 5 --report /tmp/live/gate6.json
+$C --gate 3 --wav /tmp/live/meeting.wav --report /tmp/live/gate6-nodrop.json   # the text to compare with gate 6
+```
+
+Gate 7: start a file job on a 30 min recording (`POST $GW/modal/v1beta/files/<file id>/transcribe` with `{"diarization": true, "model": "stt-b"}`, see "Test"). While it runs, run gate 3 on `meeting.wav` with `--report /tmp/live/gate7.json`. Then check that the file job finished.
+
+Pass rules (research 16, "Gates before the build"):
+
+| Gate | Report fields | Pass rule |
+|---|---|---|
+| 3. Latency on Modal L4 | `latency_p50`, `latency_max` | Commit to final 0.5 s or less for a 3 s phrase (warm) |
+| 4. Cold start | `wake_seconds`, `ready_seconds`, `catch_up_seconds` | Request to "ready" 240 s or less, and the kept audio catches up with no lost words |
+| 5. Auto-detect | `first_final_language` | The right language on the 4 phrases |
+| 6. Reconnect | `reconnect_ready_seconds`, `events`, `text` | 5 or more drops: connected again within 2 s, the text is the same as `gate6-nodrop.json` (no lost word, no double final) |
+| 7. File job and live session on 1 GPU | `latency_p50`, `latency_max` of `gate7.json` | Live finals stay at about 1 s or less, and the file job finishes |
+
+Limits of the spike: the engine `Reconnect` at 3,540 s is checked only locally (fake models and a short `RECONNECT_AFTER`), not in a 1 hour run on Modal. A gate 6 drop cuts the TCP connection with no close frame, so the engine sees code 1006, as at a gateway cut. Finals in flight are lost, and the resend from the last final covers them.
+
+Write the results in [`docs/research/16-streaming-stt-websocket.md`](../../docs/research/16-streaming-stt-websocket.md), section "Evidence", 1 row per gate. If a gate fails, stop and report: the fallbacks need the user's decision (spec, "Build order and gates").
+
+Clean-up: none, because min instances is 0. Check that the container scales to 0 about 5 min after the last call (Modal dashboard, or the "scaled to 0" Slack message).
 
 ## Measurements
 

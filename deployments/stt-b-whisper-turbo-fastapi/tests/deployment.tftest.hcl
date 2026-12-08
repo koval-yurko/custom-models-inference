@@ -41,7 +41,7 @@ run "vertex_invoke_routes" {
   command = apply
 
   assert {
-    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.1.1"
+    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.2.4"
     error_message = "the image must come from the models repo with the image_tag"
   }
   assert {
@@ -81,6 +81,10 @@ run "platforms_and_modal" {
     condition     = output.targets.modal.url == "https://ws--stt-b-whisper-turbo-fastapi.modal.run"
     error_message = "the Modal URL follows the app name"
   }
+  assert {
+    condition     = output.modal.max_inputs == 3 && output.modal.timeout == 7200 && output.modal.gpus == ["L4"]
+    error_message = "live mode: 2 live sessions and 1 file job per container, sessions up to 2 h, L4 only"
+  }
 }
 
 run "own_ui_page" {
@@ -104,7 +108,11 @@ run "api_docs" {
   command = apply
 
   assert {
-    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1/audio/transcriptions", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
-    error_message = "the Swagger UI document has the GPU routes, the wake route and every STT API path, and 1 server per serving platform plus the default"
+    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1/audio/transcriptions", "/v1/listen", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
+    error_message = "the Swagger UI document has the GPU routes, the wake route, the live route and every STT API path, and 1 server per serving platform plus the default"
+  }
+  assert {
+    condition     = output.api_docs.paths["/v1/listen"].servers[0].url == "https://ws--stt-b-whisper-turbo-fastapi.modal.run" && keys(output.api_docs.paths["/v1/listen"].get.security[0]) == ["modal_key", "modal_secret"]
+    error_message = "the live route is on the Modal URL with the Modal proxy token, not on the gateway"
   }
 }

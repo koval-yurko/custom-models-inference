@@ -108,9 +108,14 @@ def status_row(entry, status, deployed, tab):
 
 
 def keep_deployed_servers(doc, deployed):
-    """The API document with only the servers of deployed platforms (missing = deployed). None: no server left."""
-    servers = [s for s in doc.get("servers", []) if deployed.get(s.get("x-platform"), True)]
-    return {**doc, "servers": servers} if servers else None
+    """The API document with only the servers of deployed platforms (missing = deployed). None: no server left.
+    A path with its own servers (a direct path, for example the WebSocket /v1/listen on Modal) goes when none is left."""
+    def keep(servers):
+        return [s for s in servers if deployed.get(s.get("x-platform"), True)]
+
+    servers = keep(doc.get("servers", []))
+    paths = {p: item for p, item in doc.get("paths", {}).items() if "servers" not in item or keep(item["servers"])}
+    return {**doc, "servers": servers, "paths": paths} if servers else None
 
 
 def tf_output(d, name):

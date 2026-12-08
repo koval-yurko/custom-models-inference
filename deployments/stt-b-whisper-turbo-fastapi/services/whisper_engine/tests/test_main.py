@@ -135,3 +135,161 @@ class AppTest(unittest.TestCase):
                 r = c.post("/v1/audio/transcriptions", files=files, data={"language": "xx"})
                 self.assertEqual(r.status_code, 400)
 
+
+class FakeLiveModels(FakeModels):
+    """live_asr: 1 word per full second (the FakeAsr rule of test_live)."""
+
+    def __init__(self, delay=0.0):
+        super().__init__()
+        self.delay, self.live_calls = delay, []
+
+    def live_asr(self, audio, language):
+        self.live_calls.append(language)
+        time.sleep(self.delay)
+        return [(f" w{k}", float(k), k + 0.8, 0) for k in range(int(len(audio) / SR))], language or "uk"
+
+
+def pcm(seconds):
+    return np.zeros(int(seconds * SR), np.int16).tobytes()
+
+
+class ListenTest(unittest.TestCase):
+    def client(self, m):
+        from whisper_engine.main import create_live_app
+        c = TestClient(create_live_app(lambda: m, "B"))
+        c.__enter__()
+        self.addCleanup(c.__exit__, None, None, None)
+        for _ in range(100):
+            if c.get("/health").status_code == 200:
+                break
+            time.sleep(0.05)
+        return c
+
+    def drop(self, ws):
+        """Client close, then time for the route to return. TestClient cancels a route that still runs at exit
+        (CancelledError), so this also proves the route ended."""
+        ws.close()
+        time.sleep(0.3)
+
+    def closed_code(self, ws):
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect) as e:
+            ws.receive_json()
+        return e.exception.code
+
+    def test_parse_params(self):
+        from whisper_engine.listen import parse_params
+        self.assertEqual(parse_params({}), (None, True))
+        self.assertEqual(parse_params({"language": "pl"}), ("pl", True))
+        self.assertEqual(parse_params({"language": "multi", "interim_results": "false"}), (None, False))
+        self.assertEqual(parse_params({"encoding": "linear16", "sample_rate": "16000", "channels": "1",
+                                       "model": "nova-3"}), (None, True))
+
+    def test_parse_params_rejects(self):
+        from whisper_engine.listen import BadParams, parse_params
+        for q in ({"encoding": "opus"}, {"sample_rate": "8000"}, {"channels": "2"}, {"language": "xx"}):
+            with self.assertRaises(BadParams, msg=q):
+                parse_params(q)
+
+    def test_listen_ready_partial_final_close(self):
+        from whisper_engine import listen
+        with mock.patch.object(listen, "PARTIAL_SECONDS", 0.05):
+            c = self.client(FakeLiveModels())
+            with c.websocket_connect("/v1/listen?language=en") as ws:
+                self.assertEqual(ws.receive_json(), {"type": "Status", "state": "ready"})
+                ws.send_bytes(pcm(2.0))
+                p = ws.receive_json()
+                self.assertEqual((p["type"], p["is_final"]), ("Results", False))
+                ws.send_json({"type": "Finalize"})
+                while (r := ws.receive_json())["is_final"] is False:
+                    pass
+                self.assertEqual(r["channel"]["alternatives"][0]["transcript"], "w0 w1")
+                ws.send_json({"type": "CloseStream"})
+                while (r := ws.receive_json())["type"] == "Results":
+                    pass
+                self.assertEqual((r["type"], r["duration"]), ("Metadata", 2.0))
+                self.assertEqual(self.closed_code(ws), 1000)
+
+    def test_listen_bad_params_close_4400(self):
+        with self.client(FakeLiveModels()).websocket_connect("/v1/listen?language=xx") as ws:
+            self.assertEqual(self.closed_code(ws), 4400)
+
+    def test_listen_models_loading_close_1013(self):
+        from fastapi import FastAPI
+        from whisper_engine.listen import add_listen_route
+        app = FastAPI()
+        add_listen_route(app, lambda: None)
+        with TestClient(app).websocket_connect("/v1/listen") as ws:
+            self.assertEqual(self.closed_code(ws), 1013)
+
+    def test_listen_reconnect_message(self):
+        from whisper_engine import listen
+        with mock.patch.object(listen, "RECONNECT_AFTER", 0.3):
+            with self.client(FakeLiveModels()).websocket_connect("/v1/listen?interim_results=false") as ws:
+                ws.receive_json()
+                ws.send_bytes(pcm(2.0))
+                f = ws.receive_json()
+                self.assertEqual((f["type"], f["is_final"]), ("Results", True))
+                self.assertEqual(f["channel"]["alternatives"][0]["transcript"], "w0 w1")
+                self.assertEqual(ws.receive_json(), {"type": "Reconnect"})
+                self.drop(ws)
+
+    def test_listen_ignores_bad_text_frames(self):
+        with self.client(FakeLiveModels()).websocket_connect("/v1/listen?interim_results=false") as ws:
+            ws.receive_json()
+            ws.send_text("not json")
+            ws.send_json({"type": "Nope"})
+            ws.send_json(["a list"])
+            ws.send_bytes(pcm(2.0))
+            ws.send_json({"type": "KeepAlive"})
+            ws.send_json({"type": "Finalize"})
+            self.assertIs(ws.receive_json()["is_final"], True)
+            self.drop(ws)
+
+    def test_listen_close_with_no_audio(self):
+        with self.client(FakeLiveModels()).websocket_connect("/v1/listen") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "CloseStream"})
+            m = ws.receive_json()
+            self.assertEqual((m["type"], m["duration"]), ("Metadata", 0.0))
+            self.assertEqual(self.closed_code(ws), 1000)
+
+    def test_listen_client_drop_stops_session(self):
+        from whisper_engine import listen
+        m = FakeLiveModels(delay=0.1)
+        with mock.patch.object(listen, "PARTIAL_SECONDS", 0.05):
+            c = self.client(m)
+            with self.assertLogs("whisper_engine.listen", level="INFO") as logs:
+                with c.websocket_connect("/v1/listen") as ws:
+                    ws.receive_json()
+                    ws.send_bytes(pcm(2.0))
+                    ws.receive_json()
+                    ws.send_bytes(pcm(1.0))  # the next partial decode runs while the client closes
+                    self.drop(ws)
+            self.assertEqual([r.levelname for r in logs.records], ["INFO"])  # no traceback for a drop
+            self.assertIn("ended", logs.output[0])  # the route returned
+            calls = len(m.live_calls)
+            time.sleep(0.3)
+            self.assertEqual(len(m.live_calls), calls)  # the partial timer stopped
+
+    def test_listen_long_buffer_commits_without_interim(self):
+        from whisper_engine import listen
+        with mock.patch.object(listen, "PARTIAL_SECONDS", 0.05):
+            with self.client(FakeLiveModels()).websocket_connect("/v1/listen?interim_results=false") as ws:
+                ws.receive_json()
+                ws.send_bytes(pcm(13.0))
+                time.sleep(0.2)
+                ws.send_bytes(pcm(0.1))
+                f = ws.receive_json()  # no partial is sent, but the 12 s rule still makes a final
+                self.assertEqual((f["is_final"], f["start"]), (True, 0.0))
+                self.drop(ws)
+
+    def test_listen_decode_error_logs_and_closes_1011(self):
+        m = FakeLiveModels()
+        m.live_asr = mock.Mock(side_effect=RuntimeError("CUDA failed with error out of memory"))
+        with self.assertLogs("whisper_engine.listen", level="ERROR"):
+            with self.client(m).websocket_connect("/v1/listen?interim_results=false") as ws:
+                ws.receive_json()
+                ws.send_bytes(pcm(2.0))
+                ws.send_json({"type": "Finalize"})
+                self.assertEqual(self.closed_code(ws), 1011)

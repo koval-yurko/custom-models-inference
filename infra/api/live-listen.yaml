@@ -1,0 +1,116 @@
+# Live STT of STT-B: WebSocket /v1/listen, a subset of the Deepgram live protocol (whisper_engine/listen.py and
+# whisper_engine/live.py). Change this file with the route. Spec: docs/specs/2026-12-07-stt-b-live-mode-design.md.
+# The route has no gateway path: the client calls Modal directly. infra/modules/api-docs adds the Modal server to this
+# path (direct_paths), and the operation has its own security (the Modal proxy token, not the API key).
+# OpenAPI 3 has no WebSocket type: the document shows the upgrade request (GET, answer 101) and lists the messages.
+tags:
+  - name: Live transcription
+    description: Live speech to text over 1 WebSocket (Deepgram live subset). Not on the gateway; call Modal directly.
+paths:
+  /v1/listen:
+    get:
+      tags: [Live transcription]
+      summary: Live transcription (WebSocket upgrade)
+      operationId: listen
+      description: |
+        **WebSocket.** Open `wss://<server>/v1/listen?<query>` with the headers `Modal-Key` and `Modal-Secret`
+        (the Modal proxy token). The gateway API key does not work here. **Try it out** cannot open a WebSocket:
+        use a WebSocket client, for example `websocat` or the Python `websockets` package.
+
+        **Client to server**
+        - Binary frames: 16-bit little-endian PCM, 16 kHz, mono. Any frame size (for example 100 ms = 3,200 bytes).
+        - Text `{"type": "Finalize"}`: make the open audio final now (send it at a pause).
+        - Text `{"type": "CloseStream"}`: make all audio final, send `Metadata`, close with code 1000.
+        - Text `{"type": "KeepAlive"}`: no effect. Other text frames are ignored.
+
+        **Server to client** (JSON text frames)
+        - `{"type": "Status", "state": "ready"}`: the models are loaded. Send audio after it.
+        - `Results` (schema `ListenResults`): a partial (`is_final: false`) about every 1 s, then the final
+          (`is_final: true`) that replaces it. A final comes after `Finalize`, after a pause, or after 12 s of
+          speech. Times are seconds from the start of the connection.
+        - `Metadata` (schema `ListenMetadata`): after `CloseStream`, just before the close.
+        - `{"type": "Reconnect"}`: after 3,540 s, with the finals sent first. Open a new connection.
+
+        **Close codes:** 1000 after `CloseStream`; 4400 a bad query parameter; 1013 the models are still loading
+        (retry after a few seconds); 1011 a decode failed.
+
+        **Cold start:** the first connection after an idle time starts a GPU container (1 to 4 minutes). The
+        upgrade waits during the start. Call `GET /health` first to wake the model. A live session uses the GPU
+        for its full length (L4, about $0.80 per hour). A file job waits while a live decode runs (live first).
+      security:
+        - modal_key: []
+          modal_secret: []
+      parameters:
+        - name: language
+          in: query
+          description: A Whisper language code (for example `en`, `uk`), or `multi` for auto-detect.
+          schema: { type: string, default: multi }
+        - name: interim_results
+          in: query
+          description: "`false`: send only the finals."
+          schema: { type: boolean, default: true }
+        - name: encoding
+          in: query
+          schema: { type: string, enum: [linear16], default: linear16 }
+        - name: sample_rate
+          in: query
+          schema: { type: integer, enum: [16000], default: 16000 }
+        - name: channels
+          in: query
+          schema: { type: integer, enum: [1], default: 1 }
+      responses:
+        "101":
+          description: Switching Protocols. The WebSocket is open; the messages above follow.
+        "401":
+          description: The Modal proxy token is missing or not valid (Modal answers before the container).
+components:
+  securitySchemes:
+    modal_key:
+      type: apiKey
+      in: header
+      name: Modal-Key
+      description: The id part of the Modal proxy token (MODAL_PROXY_TOKEN_ID).
+    modal_secret:
+      type: apiKey
+      in: header
+      name: Modal-Secret
+      description: The secret part of the Modal proxy token (MODAL_PROXY_TOKEN_SECRET).
+  schemas:
+    ListenWord:
+      type: object
+      properties:
+        word: { type: string, description: The word in lower case, without punctuation. }
+        punctuated_word: { type: string }
+        start: { type: number, description: Seconds from the start of the connection. }
+        end: { type: number }
+        confidence: { type: number, description: Always 1.0. }
+    ListenResults:
+      type: object
+      properties:
+        type: { type: string, enum: [Results] }
+        channel_index: { type: array, items: { type: integer }, example: [0, 1] }
+        start: { type: number, description: Seconds from the start of the connection to the start of this audio. }
+        duration: { type: number }
+        is_final: { type: boolean, description: "true: the final text of this audio. false: a partial that the next Results replaces." }
+        speech_final: { type: boolean, description: true when a Finalize made this final. }
+        from_finalize: { type: boolean }
+        channel:
+          type: object
+          properties:
+            alternatives:
+              type: array
+              items:
+                type: object
+                properties:
+                  transcript: { type: string }
+                  confidence: { type: number }
+                  language: { type: string, description: The detected or the requested language code. }
+                  words: { type: array, items: { $ref: "#/components/schemas/ListenWord" } }
+    ListenMetadata:
+      type: object
+      properties:
+        type: { type: string, enum: [Metadata] }
+        request_id: { type: string }
+        created: { type: string, format: date-time }
+        duration: { type: number, description: Seconds of audio in the connection. }
+        channels: { type: integer, example: 1 }

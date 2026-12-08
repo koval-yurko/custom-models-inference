@@ -97,11 +97,14 @@ variable "wake" {
 }
 
 variable "api_docs" {
-  description = "REST API documentation (infra/modules/api-docs): the title, a text about the model and the contract names in infra/api/ (without .yaml; common is always first). null: no documentation and no drift check."
+  description = "REST API documentation (infra/modules/api-docs): the title, a text about the model, the contract names in infra/api/ (without .yaml; common is always first) and the Modal-only routes. null: no documentation and no drift check."
   type = object({
     title       = string
     description = optional(string, "")
     contracts   = list(string)
+    # Routes that only Modal serves, outside the gateway (the WebSocket /v1/listen): the document shows them with the
+    # Modal URL as their server, and only while Modal serves. Each one needs an operation in the contracts.
+    modal_paths = optional(list(string), [])
   })
   default = null
 }

@@ -19,7 +19,7 @@ RUN python3 -c "import glob, site; print('\n'.join(sorted(glob.glob(site.getsite
       > /etc/ld.so.conf.d/nvidia-pip.conf && ldconfig \
     && for f in $(python3 -c "import ctranslate2, glob, os; d = os.path.dirname(ctranslate2.__file__); print(' '.join(glob.glob(d + '/*.so*') + glob.glob(d + '.libs/*.so*')))"); do \
          if ldd "$f" | grep 'not found' | grep -v 'libcuda.so'; then echo "missing library for $f"; exit 1; fi; done \
-    && python3 -c "import torch, ctranslate2, faster_whisper, pyannote.audio; print('torch', torch.__version__, 'ctranslate2', ctranslate2.__version__, 'faster_whisper', faster_whisper.__version__, 'pyannote', pyannote.audio.__version__)"
+    && python3 -c "import torch, ctranslate2, faster_whisper, pyannote.audio, websockets; print('torch', torch.__version__, 'ctranslate2', ctranslate2.__version__, 'faster_whisper', faster_whisper.__version__, 'pyannote', pyannote.audio.__version__)"
 
 # Whisper large-v3-turbo in CTranslate2 format (MIT, 1.62 GB, not gated), pinned to 1 commit. The repo moved from
 # mobiuslabsgmbh/ to dropbox-dash/ (Hugging Face redirects the old name).

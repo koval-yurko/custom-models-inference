@@ -78,11 +78,14 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal gets the GET; for Vertex AI the proxy sends POST {}).
   wake = true
-  # Swagger UI documentation (infra/api/): the GPU routes and the STT API paths (the STT-A files_paths.yaml).
+  # Swagger UI documentation (infra/api/): the GPU routes, the STT API paths (the STT-A files_paths.yaml) and the live route.
   api_docs = {
     title       = "STT-B Whisper turbo + speakers"
     description = "Whisper large-v3-turbo (faster-whisper, word timestamps) and Pyannote community-1 speaker diarization. The same contract as STT-A."
-    contracts   = ["gemini-interactions", "openai-transcriptions", "stt-files"]
+    contracts   = ["gemini-interactions", "openai-transcriptions", "stt-files", "live-listen"]
+    # The WebSocket /v1/listen has no gateway path: the document shows it with the Modal URL (whisper_engine/listen.py).
+    # tests/test_routes_documented.py fails when an engine route is not here or in spec.routes.
+    modal_paths = ["/v1/listen"]
   }
 
   spec = {
@@ -121,6 +124,10 @@ module "model" {
       gpus     = ["L4"]
       hf_repos = {}
       env      = { SLACK_TITLE = "STT-B Whisper turbo + speakers on Modal" }
+      # Up to 2 live sessions and 1 file job; live decodes do not wait for the file lock, and a file job waits while a live
+      # decode runs (whisper_engine/listen.py, whisper_engine/priority.py).
+      max_inputs = 3
+      timeout    = 7200 # a live session lasts 1 hour or more (the engine sends Reconnect at 3,540 s)
     }
     vertex = {
       serve              = try(local.cfg.vertex.serve, true)

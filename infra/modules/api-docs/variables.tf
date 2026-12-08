@@ -35,3 +35,12 @@ variable "bearer" {
   type        = bool
   default     = false
 }
+
+variable "direct_paths" {
+  description = "Routes that the client calls on a platform directly, without the gateway (for example the WebSocket /v1/listen on Modal): path => the platform URL and id. Each one must have an operation in the contracts, and gets its own server."
+  type = map(object({
+    url      = string
+    platform = string
+  }))
+  default = {}
+}

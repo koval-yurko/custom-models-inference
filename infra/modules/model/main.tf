@@ -98,4 +98,7 @@ module "api_docs" {
   platforms       = local.serving
   gateway_openapi = module.gateway.openapi
   contracts       = [for c in concat(["common"], var.api_docs.contracts) : "${path.module}/../../api/${c}.yaml"]
+  direct_paths = contains(local.serving, "modal") ? {
+    for p in var.api_docs.modal_paths : p => { url = local.all_targets.modal.url, platform = "modal" }
+  } : {}
 }

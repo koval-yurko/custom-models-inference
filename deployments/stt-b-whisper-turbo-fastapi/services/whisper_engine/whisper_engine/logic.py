@@ -50,3 +50,13 @@ def join(words: list[AsrWord], turns: list[tuple[float, float, str]]) -> tuple[l
         out_turns[-1].end = end
         out_words[-1].append(Word(text, start, end))
     return out_turns, [" ".join(w.text for w in ws) for ws in out_words], out_words
+
+
+NO_SPEECH_MAX = 0.6  # the Whisper no_speech_threshold; a segment above it is a guess on silence ("Thank you.")
+
+
+def speech_words(segments) -> list[AsrWord]:
+    """Words of the faster-whisper segments that Whisper does not mark as no speech.
+    A second guard after the VAD of live_asr."""
+    return [(w.word, float(w.start), float(w.end), i) for i, s in enumerate(segments)
+            if s.no_speech_prob <= NO_SPEECH_MAX for w in (s.words or [])]

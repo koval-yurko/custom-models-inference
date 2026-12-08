@@ -1,13 +1,29 @@
 """STT-B GPU service: the STT-A HTTP app (speech_engine.main.create_app) with the STT-B pipeline and the Whisper
-language codes. Routes: GET /health and /ping, POST /v1beta/interactions, POST /predict (see speech_engine/main.py).
+language codes. Routes: GET /health and /ping, POST /v1beta/interactions, POST /predict (see speech_engine/main.py),
+and the live WebSocket /v1/listen (whisper_engine/listen.py).
 
 1 process, 1 Uvicorn worker: each process loads the models again. Spec: docs/specs/2026-11-28-stt-b-design.md.
 """
 import os
 
 from speech_engine.main import create_app, port
+from whisper_engine.listen import add_listen_route
 from whisper_engine.logic import WHISPER_LANGS
 from whisper_engine.pipeline import transcribe
+
+
+def create_live_app(load, audio_bucket: str):
+    """The STT-A app plus /v1/listen. The holder keeps the loaded models, which create_app keeps private."""
+    holder = {}
+
+    def keep():
+        holder["m"] = load()
+        return holder["m"]
+
+    app = create_app(keep, audio_bucket, run=transcribe, languages=WHISPER_LANGS)
+    add_listen_route(app, lambda: holder.get("m"))
+    return app
+
 
 if __name__ == "__main__":
     import uvicorn
@@ -15,5 +31,6 @@ if __name__ == "__main__":
     from whisper_engine.models import RealModels
 
     # IPv4 on every platform. Not "::": asyncio sets IPV6_V6ONLY on it, and the Runpod health probe comes over IPv4.
-    uvicorn.run(create_app(RealModels, os.environ["AUDIO_BUCKET"], run=transcribe, languages=WHISPER_LANGS),
-                host="0.0.0.0", port=port(os.environ), workers=1)
+    # No permessage-deflate: Modal closes a WebSocket at once when it is negotiated (research 16, evidence fact 4).
+    uvicorn.run(create_live_app(RealModels, os.environ["AUDIO_BUCKET"]), host="0.0.0.0", port=port(os.environ), workers=1,
+                ws_per_message_deflate=False)

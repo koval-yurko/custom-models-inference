@@ -1,6 +1,10 @@
 """The real models of STT-B on the GPU: faster-whisper (Whisper large-v3-turbo, float16) and Pyannote community-1.
 No unit test: it needs the GPU and the weights. API checked against faster-whisper 1.2.1 and pyannote.audio 4.1.1.
 
+Whisper has 2 workers: a live decode (live_asr, whisper_engine/listen.py) and a file decode run at the same time.
+Live first (whisper_engine/priority.py): the file job waits before each Whisper window and Pyannote batch while a live
+decode runs.
+
 Whisper is in the image (WHISPER_DIR, Dockerfile). Pyannote comes from the STT-A copy: MODEL or AIP_STORAGE_URI points
 at the pyannote folder itself (a local path, or gs:// that copy_weights copies to /tmp/models first).
 diarize(), embed() and read_audio() are the STT-A methods (embed() needs self.pipeline and self.torch).
@@ -14,7 +18,8 @@ from google.cloud import storage
 
 from speech_engine import models as stt_a
 from speech_engine.logic import weights_root
-from whisper_engine.logic import AsrWord
+from whisper_engine.logic import AsrWord, speech_words
+from whisper_engine.priority import Hooked, LiveFirst, paced
 
 
 class RealModels(stt_a.RealModels):
@@ -30,13 +35,25 @@ class RealModels(stt_a.RealModels):
         if uri:
             stt_a.copy_weights(self.gcs, uri)
         self.whisper = WhisperModel(os.environ.get("WHISPER_DIR", "/opt/whisper"), device="cuda",
-                                    compute_type="float16")
-        self.pipeline = Pipeline.from_pretrained(str(root))
-        self.pipeline.to(torch.device("cuda"))
+                                    compute_type="float16", num_workers=2)
+        self.gate = LiveFirst()
+        pipeline = Pipeline.from_pretrained(str(root))
+        pipeline.to(torch.device("cuda"))
+        self.pipeline = Hooked(pipeline, lambda *a, **k: self.gate.wait())  # the STT-A diarize() calls it
 
     def asr(self, audio: np.ndarray, sr: int, language: str | None, vad: bool) -> tuple[list[AsrWord], str]:
         # faster-whisper takes a 16 kHz mono float32 array (pipeline.decode makes it).
         segments, info = self.whisper.transcribe(audio, language=language, word_timestamps=True, vad_filter=vad,
                                                  beam_size=5)
-        words = [(w.word, float(w.start), float(w.end), i) for i, s in enumerate(segments) for w in (s.words or [])]
+        words = [(w.word, float(w.start), float(w.end), i) for i, s in enumerate(paced(segments, self.gate))
+                 for w in (s.words or [])]
         return words, info.language
+
+    def live_asr(self, audio: np.ndarray, language: str | None) -> tuple[list[AsrWord], str]:
+        # VAD on: without it, Whisper writes "Thank you." on silence and quiet noise with no_speech_prob 0.0 (measured
+        # on CPU, turbo int8); with it, silence skips the decode and speech keeps the same words and times.
+        # No previous text: each decode starts again from the start of the open audio.
+        with self.gate.live():  # the segments are lazy: the decode runs inside speech_words()
+            segments, info = self.whisper.transcribe(audio, language=language, word_timestamps=True, vad_filter=True,
+                                                     beam_size=5, condition_on_previous_text=False)
+            return speech_words(segments), info.language

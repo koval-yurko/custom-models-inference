@@ -1,7 +1,8 @@
 import unittest
+from types import SimpleNamespace as NS
 
 from speech_engine.logic import Turn, Word
-from whisper_engine.logic import WHISPER_LANGS, join
+from whisper_engine.logic import WHISPER_LANGS, join, speech_words
 
 W = [(" Hello", 0.0, 0.5, 0), (" there.", 0.6, 1.0, 0), (" Hi", 2.0, 2.4, 1), (" you.", 2.5, 2.9, 1)]
 
@@ -44,3 +45,16 @@ class JoinTest(unittest.TestCase):
         self.assertIn("pl", WHISPER_LANGS)
         self.assertIn("yue", WHISPER_LANGS)
         self.assertGreaterEqual(len(WHISPER_LANGS), 99)
+
+
+class SpeechWordsTest(unittest.TestCase):
+    def seg(self, no_speech, *words):
+        return NS(no_speech_prob=no_speech, words=[NS(word=w, start=s, end=e) for w, s, e in words])
+
+    def test_drops_segment_whisper_marks_as_no_speech(self):
+        segs = [self.seg(0.1, (" Hello", 0.0, 0.5)), self.seg(0.9, (" Thank", 2.0, 2.3), (" you.", 2.3, 2.6)),
+                self.seg(0.2, (" Bye", 3.0, 3.4))]
+        self.assertEqual(speech_words(segs), [(" Hello", 0.0, 0.5, 0), (" Bye", 3.0, 3.4, 2)])
+
+    def test_segment_without_words(self):
+        self.assertEqual(speech_words([self.seg(0.0)]), [])
