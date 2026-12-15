@@ -12,7 +12,7 @@ Run from anywhere (loads the repo .env itself; no direnv needed):
   ./scripts/stt-b-local.py uninstall             # both agents, then deletes .local/stt-b/
 Everything goes to .local/stt-b/ (venv/, weights/whisper/, weights/pyannote/, data/). It never prints a .env value.
 """
-import argparse, json, os, platform, plistlib, re, shutil, socket, subprocess, sys, urllib.error, urllib.request, uuid
+import argparse, json, os, platform, plistlib, re, shutil, socket, subprocess, sys, time, urllib.error, urllib.request, uuid
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -71,7 +71,9 @@ def pyannote_revision(main_tf_text):
 
 
 def server_env(environ: Mapping[str, str], root: Path, port: int) -> dict:
-    return {**environ, "STT_DEVICE": "mps", "WHISPER_COMPUTE": "float16", "LIVE_PARTIAL_SECONDS": "2",
+    # Allow-list: the public server must not inherit the .env secrets (cloud keys, tokens).
+    keep = {k: environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LOCAL_API_KEY") if k in environ}
+    return {**keep, "STT_DEVICE": "mps", "WHISPER_COMPUTE": "float16", "LIVE_PARTIAL_SECONDS": "2",
             "HOST": "127.0.0.1", "PORT": str(port), "WHISPER_DIR": str(root / "weights" / "whisper"),
             "MODEL": str(root / "weights" / "pyannote"), "HF_HUB_OFFLINE": "1",
             "PYTHONPATH": f"{ENGINE}:{SPEECH}"}
@@ -144,6 +146,9 @@ def doctor(args):
          check_key(os.environ.get("LOCAL_API_KEY")) or ""),
     ]
     # The Hugging Face token matters only when install must get Pyannote from Hugging Face.
+    if not pyannote_ready() and os.environ.get("GCP_PROJECT_ID"):
+        checks.append(("gcloud on the PATH", bool(shutil.which("gcloud")),
+                       "brew install --cask google-cloud-sdk, or clear GCP_PROJECT_ID to use HF_TOKEN"))
     if not pyannote_ready() and not os.environ.get("GCP_PROJECT_ID"):
         token = os.environ.get("HF_TOKEN")
         checks.append((f"HF_TOKEN accepted for {PYANNOTE_REPO}", bool(token) and hf_access(token),
@@ -170,6 +175,8 @@ def install(args):
     if pyannote_ready():
         print(f"skip {pyannote}: {DONE} exists")
     elif os.environ.get("GCP_PROJECT_ID"):
+        if not shutil.which("gcloud"):
+            sys.exit("gcloud not found: brew install --cask google-cloud-sdk, or clear GCP_PROJECT_ID and set HF_TOKEN")
         project = os.environ["GCP_PROJECT_ID"]
         src = f"gs://{project}-models/{GCS_PYANNOTE}"
         env = gcloud_env()
@@ -287,6 +294,10 @@ def agent_install(label, args, log_name):
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(plist(label, args, log))
     subprocess.run(["launchctl", "bootout", domain(label)], capture_output=True)  # reload when it is loaded already
+    for _ in range(20):  # bootout is asynchronous: wait until the label is gone
+        if subprocess.run(["launchctl", "print", domain(label)], capture_output=True).returncode != 0:
+            break
+        time.sleep(0.5)
     run(["launchctl", "bootstrap", domain(), str(f)])
     print(f"{label} loaded. Log: {log}")
     return 0

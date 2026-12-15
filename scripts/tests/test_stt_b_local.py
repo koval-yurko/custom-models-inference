@@ -19,13 +19,15 @@ class Pure(unittest.TestCase):
         self.assertEqual(m.whisper_revision(text), "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
 
     def test_server_env(self):
-        env = m.server_env({"LOCAL_API_KEY": "k" * 32}, pathlib.Path("/r/.local/stt-b"), 8080)
+        env = m.server_env({"LOCAL_API_KEY": "k" * 32, "HF_TOKEN": "x", "GOOGLE_APPLICATION_CREDENTIALS": "y", "PATH": "/bin"}, pathlib.Path("/r/.local/stt-b"), 8080)
         self.assertEqual((env["STT_DEVICE"], env["LIVE_PARTIAL_SECONDS"], env["HOST"], env["PORT"]),
                          ("mps", "2", "127.0.0.1", "8080"))
         self.assertEqual(env["WHISPER_DIR"], "/r/.local/stt-b/weights/whisper")
         self.assertEqual(env["MODEL"], "/r/.local/stt-b/weights/pyannote")
         self.assertEqual((env["WHISPER_COMPUTE"], env["HF_HUB_OFFLINE"]), ("float16", "1"))
         self.assertEqual(env["LOCAL_API_KEY"], "k" * 32)
+        self.assertNotIn("HF_TOKEN", env)
+        self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", env)
         paths = env["PYTHONPATH"].split(":")
         self.assertTrue(paths[0].endswith("services/whisper_engine") and paths[1].endswith("services/speech_engine"))
 

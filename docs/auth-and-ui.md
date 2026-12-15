@@ -40,6 +40,8 @@ All secrets are in the git-ignored `.env` (template: `.env.example`). Get the AP
 cd infra/core && terraform output -raw api_key
 ```
 
+The STT-B local Mac run has no gateway. It uses its own key `LOCAL_API_KEY`, which the engine checks itself. See [Local Mac](../deployments/stt-b-whisper-turbo-fastapi/README.md#local-mac).
+
 ## Test UI
 
 URL: <https://storage.googleapis.com/custom-models-inference-ui/index.html>

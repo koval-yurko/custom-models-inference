@@ -325,7 +325,7 @@ Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `we
 1. Install the tools: `brew install uv ffmpeg`.
 2. Clone the repo and go to its root folder.
 3. Copy `.env.example` to `.env`. Set `LOCAL_API_KEY` to 32 characters or more (make one: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). The local run needs no HCP or Modal value.
-4. Pyannote weights: when `GCP_PROJECT_ID` is set, `install` copies them from `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud`. Else it downloads them from Hugging Face with `HF_TOKEN`. In that case, accept the terms of `pyannote/speaker-diarization-community-1` with the same account first.
+4. Pyannote weights: when `GCP_PROJECT_ID` is set, `install` copies them from `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud`. Else it downloads them from Hugging Face with `HF_TOKEN`. In that case, accept the terms of `pyannote/speaker-diarization-community-1` with the same account first. No GCP access: clear `GCP_PROJECT_ID` in `.env` and set `HF_TOKEN`.
 5. `./scripts/stt-b-local.py doctor` runs read-only checks (Apple Silicon, `uv`, `ffmpeg`, 10 GB free disk, port 8080 free, `LOCAL_API_KEY`, and `HF_TOKEN` when Hugging Face is the source). It prints the fix for each failure.
 6. `./scripts/stt-b-local.py install` makes the Python 3.12 environment (`uv`), installs `requirements-mac.txt` and gets the weights. The Whisper revision comes from the `Dockerfile`. A second run skips what exists. A broken Pyannote download is repeated.
 7. `./scripts/stt-b-local.py start [--port 8080]` runs the server in the foreground (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`, `HOST=127.0.0.1`). Ctrl+C stops it. It needs `LOCAL_API_KEY`.

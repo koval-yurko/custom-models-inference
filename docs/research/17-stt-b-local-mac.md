@@ -185,18 +185,18 @@ sequenceDiagram
 | `.../whisper_engine/live.py` | `PARTIAL_SECONDS` from `LIVE_PARTIAL_SECONDS` (default 1.0) (question 8) |
 | `.../whisper_engine/main.py` | `AUDIO_BUCKET` gets a default, so a local run needs no bucket |
 | `.../whisper_engine/requirements-mac.txt` | New. `-r requirements.txt` plus `torch==2.9.1` and `torchaudio==2.9.1` (the cloud gets them from the base image). `torchcodec` stays: it does not load with FFmpeg 9 and is not used |
-| `.../whisper_engine/tests/test_main.py`, `test_live.py` | 1 test each: the device and compute from the env with the defaults, and `LIVE_PARTIAL_SECONDS` |
+| `.../whisper_engine/tests/test_logic.py`, `test_live.py` | 1 test each: the device and compute from the env with the defaults (`device_of`), and `LIVE_PARTIAL_SECONDS` |
 | `scripts/stt-b-local.py` | New CLI, Python 3 stdlib, loads `.env` itself. Subcommands `doctor`, `install`, `start`, `test`, `uninstall` (see "Install on a Mac") |
 | `scripts/tests/test_stt_b_local.py` | New. Tests of the `doctor` checks and of the plist text (keys, absolute paths, `PATH` with `/opt/homebrew/bin`) |
 | `.gitignore` | Add `.local/` (virtual environment, weights, logs) |
 | `deployments/stt-b-whisper-turbo-fastapi/README.md` | New section "Local Mac" with the commands below |
 | `docs/scripts.md` | 1 row for `scripts/stt-b-local.py` |
 | `.../whisper_engine/access.py` | New. 1 ASGI middleware, on only when `LOCAL_API_KEY` is set: the key check of the CORS proxy (`x-api-key`, `Authorization: Bearer`, `Authorization: Token` for the WebSocket, `hmac.compare_digest`, `401` with the same JSON body) for HTTP and WebSocket, except `GET /health`, `GET /ping` and `OPTIONS`. The same CORS headers as the proxy, added by the middleware itself (`*`, `GET, POST, OPTIONS`, `content-type, x-api-key, authorization`) |
-| `.../whisper_engine/tests/test_access.py` | New. No key, a wrong key, each of the 3 key forms, `OPTIONS` with no key, `/health` with no key, a WebSocket with no key (closed) |
+| `.../whisper_engine/tests/test_main.py` | New class `AccessTest`. No key, a wrong key, each of the 3 key forms, `OPTIONS` with no key, `/health` with no key, a WebSocket with no key (closed) |
 | `.../whisper_engine/main.py` | Also adds `access.py` when `LOCAL_API_KEY` is set. The cloud image does not set it, so the cloud path does not change |
-| `scripts/stt-b-local.py` | Subcommands `run` and `tunnel run` load `.env` and start the server or `cloudflared`. The LaunchAgents call them, so no secret is in a plist. New subcommands `tunnel install`, `tunnel status`, `tunnel uninstall`. `doctor` fails when `LOCAL_API_KEY` is missing or shorter than 32 characters. `test` sends the key |
+| `scripts/stt-b-local.py` | Subcommands `start` and `tunnel run` load `.env` and start the server or `cloudflared`. The LaunchAgents call them, so no secret is in a plist. New subcommands `tunnel install`, `tunnel status`, `tunnel uninstall`. `doctor` fails when `LOCAL_API_KEY` is missing or shorter than 32 characters. `test` sends the key |
 | `.env.example` | `LOCAL_API_KEY` (make it with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`) and `CLOUDFLARE_TUNNEL_TOKEN`. `hcp-sync.py` does not sync them: it syncs only the values that it names |
-| `CLAUDE.md` | The exception for the local Mac run under "Anti-goals" and under "Clients reach a model only through its API Gateway" |
+| `CLAUDE.md` | 1 bullet: the exception for the local Mac run (no gateway), and a pointer to it on the "no public services" line |
 | `docs/scripts.md`, STT-B `README.md` | The new script and the section "Local Mac" with the tunnel steps and limits (100 s, 100 MB, Mac asleep) |
 | Terraform, API Gateway, CORS proxy, Secret Manager, HCP, UI, `Dockerfile`, `requirements.txt` | No change |
 
