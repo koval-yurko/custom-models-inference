@@ -314,7 +314,7 @@ The warm time stays far below the 120 s that Meetily waits for 1 part.
 
 ## Local Mac
 
-The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md). Decisions and evidence: [`docs/research/17-stt-b-local-mac.md`](../../docs/research/17-stt-b-local-mac.md).
+The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md). Decisions and evidence: [`docs/research/18-stt-b-local-mac.md`](../../docs/research/18-stt-b-local-mac.md).
 
 This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes straight to the engine. The engine checks `LOCAL_API_KEY` itself and adds the CORS headers (`whisper_engine/access.py`). No API Gateway and no CORS proxy are in the path. The cloud image does not set `LOCAL_API_KEY`, so the cloud does not change.
 
@@ -334,7 +334,7 @@ Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `we
 
 ### Gate results on the M4 Pro
 
-MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`. Data: the Zoom meeting (16.5 min, 5 speakers in the reference) and `two.wav` (12.6 s, 2 speakers). Rules: [research 17, "Gates before the build"](../../docs/research/17-stt-b-local-mac.md#gates-before-the-build).
+MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`. Data: the Zoom meeting (16.5 min, 5 speakers in the reference) and `two.wav` (12.6 s, 2 speakers). Rules: [research 18, "Gates before the build"](../../docs/research/18-stt-b-local-mac.md#gates-before-the-build).
 
 | Gate | Date | Result | Pass/fail |
 |---|---|---|---|
@@ -349,6 +349,7 @@ MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`
 | 8. Live through the tunnel | - | - | Open: needs the user (tunnel) |
 | 9. Cloudflare limit | - | - | Open: needs the user (tunnel) |
 | 10. File job during live | 2026-12-16 | 10 min live session at real time, Zoom file job from second 10. The file job took 189.7 s and ended 401 s before the live session ended. Live `latency_p50` during the file job 1.41 s (p90 2.12 s, max 2.39 s); after it 1.00 s | Fail: the latency during the file job is 0.11 s over the gate 2 limit (1.3 s). The file job part passes |
+| 11. Live speakers on MPS | - | - | Open: the Nemotron diarizer of `/v1/listen/speakers` and the memory peak with it (gate 5) are not measured on a Mac |
 
 ### Service commands
 
@@ -374,14 +375,14 @@ All commands above are `./scripts/stt-b-local.py <command>`.
 
 Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token <key>`. A WebSocket with a wrong or missing key gets HTTP `403` on the handshake from a real server (uvicorn), not a `1008` close.
 
-Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer.
+Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8080` on the Mac, or to Modal.
 
 ### Meetily values
 
 | Setting | Value |
 |---|---|
 | Base URL | `https://<tunnel hostname>` (no `/modal` prefix) |
-| Live URL | `wss://<tunnel hostname>/v1/listen` |
+| Live URL | `wss://<tunnel hostname>/v1/listen`, or `wss://<tunnel hostname>/v1/listen/speakers` for a speaker on each word |
 | Key | `Authorization: Token <key>` (or `x-api-key`) |
 | Keep alive | Send `{"type":"KeepAlive"}` during silence, at least every 30 s |
 

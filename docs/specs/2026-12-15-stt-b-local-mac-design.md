@@ -3,7 +3,7 @@
 - Status: approved. No code is built.
 - Date: 2026-12-15.
 - Plan: [`2026-12-15-stt-b-local-mac-plan.md`](2026-12-15-stt-b-local-mac-plan.md).
-- Source: [`../research/17-stt-b-local-mac.md`](../research/17-stt-b-local-mac.md). That file has the options of each question, the spike evidence, the install steps and the sources. This spec has only what the build needs. "Question N" in this spec means a question in that file.
+- Source: [`../research/18-stt-b-local-mac.md`](../research/18-stt-b-local-mac.md). That file has the options of each question, the spike evidence, the install steps and the sources. This spec has only what the build needs. "Question N" in this spec means a question in that file.
 - Live contract: [`2026-12-07-stt-b-live-mode-design.md`](2026-12-07-stt-b-live-mode-design.md) and `infra/api/live-listen.yaml`. The local run does not change it.
 
 ## Intent
@@ -67,7 +67,7 @@ Unit tests: the env defaults, the key middleware (no key, wrong key, the 3 key f
 
 ### Script `scripts/stt-b-local.py` (Python 3 stdlib, loads `.env`)
 
-The commands are in research 17, "Install on a Mac" (`doctor`, `install`, `start`, `test`, `service install|status|restart|logs|uninstall`, `tunnel install|run|status|uninstall`, `uninstall`). The rules for this build:
+The commands are in research 18, "Install on a Mac" (`doctor`, `install`, `start`, `test`, `service install|status|restart|logs|uninstall`, `tunnel install|run|status|uninstall`, `uninstall`). The rules for this build:
 
 - `install` stops when `LOCAL_API_KEY` is not in `.env` or is shorter than 32 characters.
 - The Whisper weights are `dropbox-dash/faster-whisper-large-v3-turbo` at the revision of the STT-B `Dockerfile`. The Pyannote folder comes from the GCS copy, or from Hugging Face with `HF_TOKEN`.
@@ -93,7 +93,7 @@ For the user's task list in `meetily-own`:
 
 ## Gates
 
-The gates are in research 17, "Gates before the build". The build is done when gates 1 to 10 pass on this Mac. Gate 8 (spike 7: live through the tunnel, with 5 min of silence and `KeepAlive`) needs the user's go, because it makes a public hostname.
+The gates are in research 18, "Gates before the build". The build is done when gates 1 to 10 pass on this Mac. Gate 8 (spike 7: live through the tunnel, with 5 min of silence and `KeepAlive`) needs the user's go, because it makes a public hostname.
 
 ## Left to the builder
 

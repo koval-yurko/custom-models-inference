@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """STT-B on this Mac (Apple Silicon, MPS): the same engine as the cloud, as a local server on 127.0.0.1.
-Design: docs/research/17-stt-b-local-mac.md, "Install on a Mac".
+Design: docs/research/18-stt-b-local-mac.md, "Install on a Mac".
 
 Run from anywhere (loads the repo .env itself; no direnv needed):
   ./scripts/stt-b-local.py doctor                # read-only checks, with the fix for each failure
@@ -10,7 +10,7 @@ Run from anywhere (loads the repo .env itself; no direnv needed):
   ./scripts/stt-b-local.py service install|status|restart|logs|uninstall   # LaunchAgent of the server
   ./scripts/stt-b-local.py tunnel install|run|status|uninstall             # LaunchAgent of cloudflared (needs CLOUDFLARE_TUNNEL_TOKEN)
   ./scripts/stt-b-local.py uninstall             # both agents, then deletes .local/stt-b/
-Everything goes to .local/stt-b/ (venv/, weights/whisper/, weights/pyannote/, data/). It never prints a .env value.
+Everything goes to .local/stt-b/ (venv/, weights/whisper/, weights/nemotron-diar/, weights/pyannote/, data/). It never prints a .env value.
 """
 import argparse, json, os, platform, plistlib, re, shutil, socket, subprocess, sys, time, urllib.error, urllib.request, uuid
 from collections.abc import Mapping
@@ -22,6 +22,8 @@ STT_B = ROOT / "deployments" / "stt-b-whisper-turbo-fastapi"
 ENGINE = STT_B / "services" / "whisper_engine"
 SPEECH = ROOT / "deployments" / "stt-a-qwen3-asr-diar" / "services" / "speech_engine"
 WHISPER_REPO = "dropbox-dash/faster-whisper-large-v3-turbo"
+NEMOTRON_REPO = "nvidia/Nemotron-3-Diarization"  # /v1/listen/speakers; the Dockerfile pins the revision and files
+NEMOTRON_FILES = ["config.json", "processor_config.json", "model.safetensors"]
 PYANNOTE_REPO = "pyannote/speaker-diarization-community-1"
 GCS_PYANNOTE = "stt-a-qwen3-asr-diar/pyannote"
 MIN_KEY = 32
@@ -54,11 +56,11 @@ def check_key(value):
     return None
 
 
-def whisper_revision(dockerfile_text):
-    """The revision of the faster-whisper snapshot_download in the STT-B Dockerfile (1 place for the pin)."""
-    m = re.search(rf"repo_id='{re.escape(WHISPER_REPO)}', revision='([0-9a-f]+)'", dockerfile_text)
+def whisper_revision(dockerfile_text, repo=WHISPER_REPO):
+    """The revision of the snapshot_download of repo in the STT-B Dockerfile (1 place for the pin)."""
+    m = re.search(rf"repo_id='{re.escape(repo)}', revision='([0-9a-f]+)'", dockerfile_text)
     if not m:
-        sys.exit(f"no revision for {WHISPER_REPO} in the STT-B Dockerfile")
+        sys.exit(f"no revision for {repo} in the STT-B Dockerfile")
     return m.group(1)
 
 
@@ -75,6 +77,7 @@ def server_env(environ: Mapping[str, str], root: Path, port: int) -> dict:
     keep = {k: environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LOCAL_API_KEY") if k in environ}
     return {**keep, "STT_DEVICE": "mps", "WHISPER_COMPUTE": "float16", "LIVE_PARTIAL_SECONDS": "2",
             "HOST": "127.0.0.1", "PORT": str(port), "WHISPER_DIR": str(root / "weights" / "whisper"),
+            "DIAR_DIR": str(root / "weights" / "nemotron-diar"),
             "MODEL": str(root / "weights" / "pyannote"), "HF_HUB_OFFLINE": "1",
             "PYTHONPATH": f"{ENGINE}:{SPEECH}"}
 
@@ -171,6 +174,14 @@ def install(args):
         run([str(py), "-c", "import sys; from huggingface_hub import snapshot_download; "
              "snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])",
              WHISPER_REPO, rev, str(whisper)])
+    nemotron = LOCAL / "weights" / "nemotron-diar"
+    if (nemotron / "model.safetensors").exists():
+        print(f"skip {nemotron}: model.safetensors exists")
+    else:
+        rev = whisper_revision((ENGINE / "Dockerfile").read_text(), NEMOTRON_REPO)
+        run([str(py), "-c", "import sys; from huggingface_hub import snapshot_download; "
+             "snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], "
+             "allow_patterns=sys.argv[4:])", NEMOTRON_REPO, rev, str(nemotron), *NEMOTRON_FILES])
     pyannote = LOCAL / "weights" / "pyannote"
     if pyannote_ready():
         print(f"skip {pyannote}: {DONE} exists")

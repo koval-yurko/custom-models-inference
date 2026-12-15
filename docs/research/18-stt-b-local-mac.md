@@ -1,6 +1,6 @@
-# Research 17: STT-B on a MacBook, with live streaming and speakers, as a local run of the same engine
+# Research 18: STT-B on a MacBook, with live streaming and speakers, as a local run of the same engine
 
-- Status: built on branch `stt-b-local-mac`; local gates 1 to 5, 6 (`kill -9`) and 7 (`127.0.0.1`) pass, gate 10 fails on the live latency during a file job (1.41 s, limit 1.3 s); gates 6 (login), 8, 9 open (see [Evidence: build gates](#evidence-build-gates-on-the-m4-pro)). Design: [`../specs/2026-12-15-stt-b-local-mac-design.md`](../specs/2026-12-15-stt-b-local-mac-design.md) (approved). Spikes 1 to 5 ran on 2026-12-15 (see [Evidence](#evidence-spikes-1-to-5-on-the-m4-pro)). All questions are decided: A2 (faster-whisper on the CTranslate2 MPS backend), S1 (our engine, the device from the env), P1 (Pyannote on MPS), K1 (native Python virtual environment). L1 (launchd LaunchAgent, started at login), M3 (Cloudflare Tunnel straight to the Mac, the engine checks `LOCAL_API_KEY` from `.env` and adds CORS; no API Gateway, no CORS proxy). C2 (the tunnel is made by hand in the dashboard), G3 (live first, partials every 2 s on the Mac). A build card uses the decided options.
+- Status: built on branch `stt-b-local-mac`; local gates 1 to 5, 6 (`kill -9`) and 7 (`127.0.0.1`) pass, gate 10 fails on the live latency during a file job (1.41 s, limit 1.3 s); gates 6 (login), 8, 9 and 11 (live speakers with Nemotron on MPS) open (see [Evidence: build gates](#evidence-build-gates-on-the-m4-pro)). Design: [`../specs/2026-12-15-stt-b-local-mac-design.md`](../specs/2026-12-15-stt-b-local-mac-design.md) (approved). Spikes 1 to 5 ran on 2026-12-15 (see [Evidence](#evidence-spikes-1-to-5-on-the-m4-pro)). All questions are decided: A2 (faster-whisper on the CTranslate2 MPS backend), S1 (our engine, the device from the env), P1 (Pyannote on MPS), K1 (native Python virtual environment). L1 (launchd LaunchAgent, started at login), M3 (Cloudflare Tunnel straight to the Mac, the engine checks `LOCAL_API_KEY` from `.env` and adds CORS; no API Gateway, no CORS proxy). C2 (the tunnel is made by hand in the dashboard), G3 (live first, partials every 2 s on the Mac). A build card uses the decided options.
 - Date: 2026-12-15.
 - Cost of this research: $0 (web research and a code read, no run).
 
@@ -501,6 +501,7 @@ Bad:
 | 8. Live through the tunnel | `deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py --url wss://<tunnel hostname>/v1/listen` with the key gets `Status ready` and finals. The connection stays open through 5 min of silence with `KeepAlive` every 30 s |
 | 10. File job during live | With `PARTIAL_SECONDS=2`, live latency stays within gate 2 while a file job runs, and the file job of 16.5 min finishes in 3 min or less after the live session ends |
 | 9. Cloudflare limit | A file job of 10 min audio through the tunnel answers before 100 s, or the README states the longest file that passes |
+| 11. Live speakers on MPS | `/v1/listen/speakers` (Nemotron 3 Diarization, research 17) gives speakers on the Mac with no MPS error, live latency within gate 2, and the gate 5 memory peak with Nemotron loaded stays at 8 GB or less |
 
 ### Spike before the build
 

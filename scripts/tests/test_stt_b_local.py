@@ -17,12 +17,15 @@ class Pure(unittest.TestCase):
     def test_whisper_revision_from_the_real_dockerfile(self):
         text = (ROOT / "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/Dockerfile").read_text()
         self.assertEqual(m.whisper_revision(text), "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
+        self.assertEqual(m.whisper_revision(text, m.NEMOTRON_REPO), "52a432672732425e4c19765b9fec9b5810e6f4ba")
+        self.assertTrue(all(f"'{f}'" in text for f in m.NEMOTRON_FILES))  # the same files as the image
 
     def test_server_env(self):
         env = m.server_env({"LOCAL_API_KEY": "k" * 32, "HF_TOKEN": "x", "GOOGLE_APPLICATION_CREDENTIALS": "y", "PATH": "/bin"}, pathlib.Path("/r/.local/stt-b"), 8080)
         self.assertEqual((env["STT_DEVICE"], env["LIVE_PARTIAL_SECONDS"], env["HOST"], env["PORT"]),
                          ("mps", "2", "127.0.0.1", "8080"))
         self.assertEqual(env["WHISPER_DIR"], "/r/.local/stt-b/weights/whisper")
+        self.assertEqual(env["DIAR_DIR"], "/r/.local/stt-b/weights/nemotron-diar")
         self.assertEqual(env["MODEL"], "/r/.local/stt-b/weights/pyannote")
         self.assertEqual((env["WHISPER_COMPUTE"], env["HF_HUB_OFFLINE"]), ("float16", "1"))
         self.assertEqual(env["LOCAL_API_KEY"], "k" * 32)

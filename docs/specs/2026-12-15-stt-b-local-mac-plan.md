@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, FastAPI and Uvicorn (Starlette ASGI), faster-whisper 1.2.1 and CTranslate2 4.9.1 (MPS backend), pyannote.audio 4.1.1, torch 2.9.1, `uv`, launchd, `cloudflared`.
 
-**Spec:** [`2026-12-15-stt-b-local-mac-design.md`](2026-12-15-stt-b-local-mac-design.md). Research and evidence: [`../research/17-stt-b-local-mac.md`](../research/17-stt-b-local-mac.md) (the command table is in "Install on a Mac", the gates are in "Gates before the build").
+**Spec:** [`2026-12-15-stt-b-local-mac-design.md`](2026-12-15-stt-b-local-mac-design.md). Research and evidence: [`../research/18-stt-b-local-mac.md`](../research/18-stt-b-local-mac.md) (the command table is in "Install on a Mac", the gates are in "Gates before the build").
 
 ## Global Constraints
 
@@ -146,7 +146,7 @@ def test_no_api_key_no_middleware(self):
 
 **Interfaces:**
 - Produces (pure, tested): `check_key(value: str | None) -> str | None` (an error text, or `None` when the key is good). `whisper_revision(dockerfile_text: str) -> str` (the `revision='...'` of the faster-whisper `snapshot_download`). `server_env(environ: Mapping[str, str], root: Path, port: int) -> dict[str, str]`: a copy of `environ` plus `STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`, `HOST=127.0.0.1`, `PORT=<port>`, `WHISPER_DIR=<root>/weights/whisper`, `MODEL=<root>/weights/pyannote`, `HF_HUB_OFFLINE=1`, `PYTHONPATH` with the `whisper_engine` and STT-A `speech_engine` service folders.
-- Commands as in research 17, "Install on a Mac": `doctor`, `install`, `start [--port 8080]`, `test [--live]`. `start` calls `check_key` first and exits with code 2 and the error when it fails. `install` downloads the Pyannote folder from `gs://<GCP_PROJECT_ID>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud storage cp`, 1 file at a time, when `GCP_PROJECT_ID` is set; else from Hugging Face with `HF_TOKEN` (`pyannote/speaker-diarization-community-1`). A second run skips what exists. `test --live` runs `deployments/stt-b-whisper-turbo-fastapi/spike/listen_client.py --url ws://127.0.0.1:<port>/v1/listen --wav <wav> --gate 3` with `GATEWAY_API_KEY` set to `LOCAL_API_KEY` in the child env only.
+- Commands as in research 18, "Install on a Mac": `doctor`, `install`, `start [--port 8080]`, `test [--live]`. `start` calls `check_key` first and exits with code 2 and the error when it fails. `install` downloads the Pyannote folder from `gs://<GCP_PROJECT_ID>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud storage cp`, 1 file at a time, when `GCP_PROJECT_ID` is set; else from Hugging Face with `HF_TOKEN` (`pyannote/speaker-diarization-community-1`). A second run skips what exists. `test --live` runs `deployments/stt-b-whisper-turbo-fastapi/spike/listen_client.py --url ws://127.0.0.1:<port>/v1/listen --wav <wav> --gate 3` with `GATEWAY_API_KEY` set to `LOCAL_API_KEY` in the child env only.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -182,7 +182,7 @@ def test_server_env(self):
 
 **Interfaces:**
 - Produces: `plist(label: str, args: list[str], log: Path) -> bytes` (`plistlib.dumps`): `Label`, `ProgramArguments`, `RunAtLoad: true`, `KeepAlive: true`, `ThrottleInterval: 10`, `StandardOutPath` and `StandardErrorPath` = `log`, `WorkingDirectory` = repo root, `EnvironmentVariables: {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}`.
-- Commands: `service install|status|restart|logs|uninstall`, `tunnel install|run|status|uninstall`, `uninstall`, as in research 17. `service install` writes `~/Library/LaunchAgents/com.custom-models.stt-b-local.plist` with `args = [<repo>/scripts/stt-b-local.py, "start"]` and runs `launchctl bootstrap gui/<uid> <plist>`. `tunnel run` reads `CLOUDFLARE_TUNNEL_TOKEN` and runs `cloudflared tunnel run` with the token in the env `TUNNEL_TOKEN` (not in argv, so `ps` does not show it). `tunnel install` stops when `cloudflared` or the token is missing.
+- Commands: `service install|status|restart|logs|uninstall`, `tunnel install|run|status|uninstall`, `uninstall`, as in research 18. `service install` writes `~/Library/LaunchAgents/com.custom-models.stt-b-local.plist` with `args = [<repo>/scripts/stt-b-local.py, "start"]` and runs `launchctl bootstrap gui/<uid> <plist>`. `tunnel run` reads `CLOUDFLARE_TUNNEL_TOKEN` and runs `cloudflared tunnel run` with the token in the env `TUNNEL_TOKEN` (not in argv, so `ps` does not show it). `tunnel install` stops when `cloudflared` or the token is missing.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -204,21 +204,21 @@ def test_plist_has_no_secret_and_has_homebrew_path(self):
 ### Task 5: Docs
 
 **Files:**
-- Modify: `deployments/stt-b-whisper-turbo-fastapi/README.md` (new section "Local Mac": the steps of research 17 "Install on a Mac" with real values, the tunnel steps, the Meetily values `https://<tunnel hostname>` and `wss://<tunnel hostname>/v1/listen`, remove steps)
+- Modify: `deployments/stt-b-whisper-turbo-fastapi/README.md` (new section "Local Mac": the steps of research 18 "Install on a Mac" with real values, the tunnel steps, the Meetily values `https://<tunnel hostname>` and `wss://<tunnel hostname>/v1/listen`, remove steps)
 - Modify: `CLAUDE.md` (Conventions: the exception for the local Mac run to "no public services" and "gateway only", protected by `LOCAL_API_KEY`; link the README section)
 - Modify: `.env.example` (`LOCAL_API_KEY`, `CLOUDFLARE_TUNNEL_TOKEN`, each with 1 comment line)
 - Modify: `docs/scripts.md` (1 row for `stt-b-local.py`)
-- Modify: `docs/research/17-stt-b-local-mac.md` (move the install command table to a link to the README section, so the commands are in 1 file only)
+- Modify: `docs/research/18-stt-b-local-mac.md` (move the install command table to a link to the README section, so the commands are in 1 file only)
 
 - [ ] **Step 1: Write the docs.**
-- [ ] **Step 2: Run** `python3 .claude/skills/research-doc/check.py docs/research/17-stt-b-local-mac.md` and `./scripts/check.py`. Expected: OK.
+- [ ] **Step 2: Run** `python3 .claude/skills/research-doc/check.py docs/research/18-stt-b-local-mac.md` and `./scripts/check.py`. Expected: OK.
 - [ ] **Step 3: Commit**: `docs(stt-b): local Mac run, CLAUDE.md exception, .env.example`
 
 ### Task 6: Gates on this Mac
 
-Run the gates of research 17 and write each result in the README section "Local Mac" (table: gate, date, result). Use the Zoom file and `two.wav` in `.local/stt-b-spike/data/`.
+Run the gates of research 18 and write each result in the README section "Local Mac" (table: gate, date, result). Use the Zoom file and `two.wav` in `.local/stt-b-spike/data/`.
 
 - [ ] **Step 1: Gates 1 to 5, 7 and 10** on `127.0.0.1`. Gate 5: peak memory (Activity Monitor or `footprint <pid>`) after 1 file job and 1 live session, with `torch.mps.empty_cache()`. Gate 7: the `AccessTest` tests and 1 `curl` without a key (`401`).
 - [ ] **Step 2: Ask the user for the go of gate 8**, because the tunnel makes a public hostname. After the go: the user makes the tunnel in the dashboard and puts the token in `.env`. Run `tunnel install`, then gate 8 (live through the tunnel, 5 min of silence with `KeepAlive` every 30 s) and gate 9 (file job through the tunnel, the longest file under 100 s).
-- [ ] **Step 3: Write the results** in the README and in research 17 (status line: built, gates passed). Delete `.local/stt-b-spike/` after the user agrees.
+- [ ] **Step 3: Write the results** in the README and in research 18 (status line: built, gates passed). Delete `.local/stt-b-spike/` after the user agrees.
 - [ ] **Step 4: Commit**: `docs(stt-b): local Mac gate results`

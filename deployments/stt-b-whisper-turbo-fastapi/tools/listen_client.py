@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test client of the STT-B live route /v1/listen: research 16 gates 3 to 6 (runbook: README, "Live mode spike") and
-research 17 gates 2 and 8 (local Mac).
+research 18 gates 2 and 8 (local Mac).
 
 It does what the Meetily adapter will do (spec part 5): wake the model and keep the audio, send Finalize at each
 speech chunk end, reconnect after a drop and merge the finals. It calls the STT-B API Gateway (never Modal) or the

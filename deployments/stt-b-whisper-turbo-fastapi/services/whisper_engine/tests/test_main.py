@@ -641,10 +641,11 @@ class AccessTest(unittest.TestCase):
 
     def test_websocket_without_key_is_closed_before_accept(self):
         from starlette.websockets import WebSocketDisconnect
-        with self.assertRaises(WebSocketDisconnect) as e:
-            with self.c.websocket_connect("/v1/listen"):
-                pass
-        self.assertEqual(e.exception.code, 1008)
+        for path in ("/v1/listen", "/v1/listen/speakers"):
+            with self.subTest(path=path), self.assertRaises(WebSocketDisconnect) as e:
+                with self.c.websocket_connect(path):
+                    pass
+            self.assertEqual(e.exception.code, 1008)
 
     def test_websocket_with_token_key_gets_ready(self):
         with self.c.websocket_connect("/v1/listen", headers={"authorization": f"Token {KEY}"}) as ws:
