@@ -64,16 +64,18 @@ class LiveSession:
     def _open_seconds(self) -> float:
         return len(self._buf) / SR
 
-    def feed(self, pcm: bytes) -> None:
+    def feed(self, pcm: bytes) -> np.ndarray:
+        """-> the new samples (16 kHz float32), for the diarizer of /v1/listen/speakers."""
         data = self._odd + pcm
         n = len(data) // 2 * 2
         self._odd = data[n:]  # half a sample waits for the next frame
         if not n:
-            return
+            return np.zeros(0, np.float32)
         samples = np.frombuffer(data[:n], "<i2").astype(np.float32) / 32768.0
         self._buf = np.concatenate([self._buf, samples])
         self._fed += len(samples)
         self._dirty = True
+        return samples
 
     def _decode(self) -> tuple[list[AsrWord], str]:
         self._dirty = False

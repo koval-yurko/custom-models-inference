@@ -188,14 +188,30 @@ class AppTest(unittest.TestCase):
 class FakeLiveModels(FakeModels):
     """live_asr: 1 word per full second (the FakeAsr rule of test_live)."""
 
-    def __init__(self, delay=0.0):
+    def __init__(self, delay=0.0, period=1, read_delay=0.0):
         super().__init__()
         self.delay, self.live_calls = delay, []
+        self.period, self.read_delay, self.voice = period, read_delay, np.array([1.0, 0, 0])
+        from whisper_engine.priority import LiveFirst
+        self.gate, self.reads, self.embed_live = LiveFirst(), 0, []
 
     def live_asr(self, audio, language):
         self.live_calls.append(language)
         time.sleep(self.delay)
         return [(f" w{k}", float(k), k + 0.8, 0) for k in range(int(len(audio) / SR))], language or "uk"
+
+    def diar_session(self):
+        from tests.test_speakers_live import FakeDiar
+        return FakeDiar(self.period)
+
+    def embed(self, clips, sr):
+        self.embed_live.append(self.gate._live > 0)
+        return [self.voice for _ in clips]
+
+    def read_audio(self, uri):  # no test needs a real download: decode() needs ffmpeg
+        self.reads += 1
+        time.sleep(self.read_delay)
+        raise KeyError(uri)
 
 
 def pcm(seconds):
@@ -205,7 +221,8 @@ def pcm(seconds):
 class ListenTest(unittest.TestCase):
     def client(self, m):
         from whisper_engine.main import create_live_app
-        c = TestClient(create_live_app(lambda: m, "B"))
+        with mock.patch.dict(app_main.SETUP, {"diarization": "pyannote/x"}):
+            c = TestClient(create_live_app(lambda: m, "B"))
         c.__enter__()
         self.addCleanup(c.__exit__, None, None, None)
         for _ in range(100):
@@ -332,6 +349,247 @@ class ListenTest(unittest.TestCase):
                 f = ws.receive_json()  # no partial is sent, but the 12 s rule still makes a final
                 self.assertEqual((f["is_final"], f["start"]), (True, 0.0))
                 self.drop(ws)
+
+    def test_speakers_route_labels_words_and_resumes(self):
+        c = self.client(FakeLiveModels())
+        q = "/v1/listen/speakers?language=en&interim_results=false"
+        with c.websocket_connect(q) as ws:
+            st = ws.receive_json()
+            self.assertEqual((st["state"], st["resumed"]), ("ready", False))
+            ws.send_bytes(pcm(3.0))
+            ws.send_json({"type": "Finalize"})
+            f = ws.receive_json()
+            self.assertEqual([w["speaker"] for w in f["channel"]["alternatives"][0]["words"]], [0, 1, 0])
+            self.drop(ws)
+        with c.websocket_connect(f"{q}&session={st['session']}") as ws:
+            st2 = ws.receive_json()
+            self.assertEqual((st2["session"], st2["resumed"]), (st["session"], True))
+            ws.send_bytes(pcm(2.0))
+            ws.send_json({"type": "Finalize"})
+            f = ws.receive_json()  # stream seconds 3 and 4: the numbers go on
+            self.assertEqual([w["speaker"] for w in f["channel"]["alternatives"][0]["words"]], [1, 0])
+            ws.send_json({"type": "CloseStream"})
+            ws.receive_json()
+        with c.websocket_connect(f"{q}&session={st['session']}") as ws:
+            self.assertIs(ws.receive_json()["resumed"], False)  # CloseStream ends the session for good
+            self.drop(ws)
+
+    SQ = "/v1/listen/speakers?language=en&interim_results=false"
+    GONE = "https://storage.googleapis.com/B/speakers/gone.wav?X-Goog-Signature=1"
+
+    def configure(self, samples=None, model="pyannote/x"):
+        samples = samples or [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0], np.float32))}]
+        return {"type": "Configure", "known_speakers": [{"id": SPK1, "samples": samples}], "embedding_model": model}
+
+    def until(self, ws, kind, n=10):
+        """The messages up to and with the first one of type kind."""
+        got = []
+        for _ in range(n):
+            got.append(ws.receive_json())
+            if got[-1].get("type") == kind:
+                return got
+        self.fail(f"no {kind} in {got}")
+
+    def test_configure_then_match(self):
+        with self.client(FakeLiveModels(period=20)).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure())
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            got = self.until(ws, "SpeakerMatch")
+            self.assertEqual(got[-1], {"type": "SpeakerMatch", "speaker": 0, "known": SPK1, "similarity": 1.0})
+            self.drop(ws)
+
+    def test_bad_configure_sends_error(self):
+        with self.client(FakeLiveModels()).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure(model="other"))
+            self.assertEqual(ws.receive_json()["type"], "Error")
+            ws.send_bytes(pcm(2.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertTrue(ws.receive_json()["is_final"])
+            self.drop(ws)
+
+    def test_configure_skips_failed_sample(self):
+        samples = [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0], np.float32))},
+                   {"id": "33333333-3333-4333-8333-333333333333", "uri": self.GONE}]
+        with self.client(FakeLiveModels(period=20)).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure(samples))
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertEqual(self.until(ws, "SpeakerMatch")[-1]["known"], SPK1)
+            self.drop(ws)
+
+    def test_configure_does_not_block_finals(self):
+        with self.client(FakeLiveModels(read_delay=2.0)).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            t = time.monotonic()
+            ws.send_json(self.configure([{"id": SMP1, "uri": self.GONE}]))
+            ws.send_bytes(pcm(3.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertTrue(ws.receive_json()["is_final"])
+            self.assertLess(time.monotonic() - t, 1.5)
+            self.drop(ws)
+
+    def test_resume_resends_matches(self):
+        c = self.client(FakeLiveModels(period=20))
+        with c.websocket_connect(self.SQ) as ws:
+            st = ws.receive_json()
+            ws.send_json(self.configure())
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            match = self.until(ws, "SpeakerMatch")[-1]
+            self.drop(ws)
+        with c.websocket_connect(f"{self.SQ}&session={st['session']}") as ws:
+            self.assertIs(ws.receive_json()["resumed"], True)
+            self.assertEqual(ws.receive_json(), match)
+            self.drop(ws)
+
+    def test_configure_max_size(self):
+        import uuid
+        vec = speakers.to_b64(np.ones(256, np.float32))
+        known = [{"id": str(uuid.uuid4()), "samples": [{"id": str(uuid.uuid4()), "embedding": vec} for _ in range(10)]}
+                 for _ in range(100)]
+        msg = {"type": "Configure", "known_speakers": known, "embedding_model": "pyannote/x"}
+        self.assertGreater(len(json.dumps(msg)), 1_300_000)
+        with self.client(FakeLiveModels()).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(msg)
+            ws.send_bytes(pcm(2.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertTrue(ws.receive_json()["is_final"])  # no Error first
+            self.drop(ws)
+
+    def test_bad_vector_size_keeps_session(self):
+        two = speakers.to_b64(np.array([1.0, 0], np.float32))  # 2 floats; the voices of the fake have 3
+        with self.client(FakeLiveModels(period=20)).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure([{"id": SMP1, "embedding": two}]))
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertEqual(self.until(ws, "Error")[-1]["type"], "Error")
+            ws.send_bytes(pcm(2.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertTrue(ws.receive_json()["is_final"])  # the session goes on
+            self.drop(ws)
+
+    def test_drop_during_download_keeps_library(self):
+        samples = [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0], np.float32))},
+                   {"id": "33333333-3333-4333-8333-333333333333", "uri": self.GONE}]
+        c = self.client(FakeLiveModels(period=20, read_delay=1.0))
+        with c.websocket_connect(self.SQ) as ws:
+            st = ws.receive_json()
+            ws.send_json(self.configure(samples))
+            self.drop(ws)  # before the download ends
+        with c.websocket_connect(f"{self.SQ}&session={st['session']}") as ws:
+            self.assertIs(ws.receive_json()["resumed"], True)
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertEqual(self.until(ws, "SpeakerMatch")[-1]["known"], SPK1)
+            self.drop(ws)
+
+    def test_second_configure_replaces_first(self):
+        samples = [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0], np.float32))},
+                   {"id": "33333333-3333-4333-8333-333333333333", "uri": self.GONE}]
+        with self.client(FakeLiveModels(period=20, read_delay=1.0)).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure(samples))  # slow
+            ws.send_json({"type": "Configure", "known_speakers": [], "embedding_model": "pyannote/x"})  # fast
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            time.sleep(1.5)  # the slow one is done by now
+            ws.send_json({"type": "CloseStream"})
+            got = self.until(ws, "Metadata")
+            self.assertEqual([m for m in got if m.get("type") == "SpeakerMatch"], [])
+
+    def test_configure_failure_sends_error(self):
+        with mock.patch("whisper_engine.listen._sample_vectors", side_effect=RuntimeError("CUDA")):
+            with self.client(FakeLiveModels()).websocket_connect(self.SQ) as ws:
+                ws.receive_json()
+                ws.send_json(self.configure())
+                self.assertEqual(ws.receive_json()["type"], "Error")
+                ws.send_bytes(pcm(2.0))
+                ws.send_json({"type": "Finalize"})
+                self.assertTrue(ws.receive_json()["is_final"])
+                self.drop(ws)
+
+    def test_failed_samples_reported(self):
+        samples = [{"id": SMP1, "embedding": speakers.to_b64(np.array([1.0, 0, 0], np.float32))},
+                   {"id": "33333333-3333-4333-8333-333333333333", "uri": self.GONE}]
+        with self.client(FakeLiveModels()).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure(samples))
+            err = ws.receive_json()
+            self.assertEqual((err["type"], err["samples"]), ("Error", ["33333333-3333-4333-8333-333333333333"]))
+            self.drop(ws)
+
+    def test_close_stops_sample_downloads(self):
+        uri = [{"id": f"3333333{k}-3333-4333-8333-333333333333", "uri": self.GONE} for k in range(3)]
+        m = FakeLiveModels(read_delay=0.5)
+        with self.client(m).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure(uri))
+            time.sleep(0.2)
+            ws.send_json({"type": "CloseStream"})
+            self.assertEqual(self.until(ws, "Metadata")[-1]["type"], "Metadata")
+            self.assertEqual(self.closed_code(ws), 1000)  # no SpeakerMatch or Error after Metadata
+        time.sleep(1.5)
+        self.assertEqual(m.reads, 1)  # the load stopped after the sample in flight
+
+    def test_live_embed_runs_live_first(self):
+        m = FakeLiveModels(period=20)
+        with self.client(m).websocket_connect(self.SQ) as ws:
+            ws.receive_json()
+            ws.send_json(self.configure())
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            self.until(ws, "SpeakerMatch")
+            self.drop(ws)
+        self.assertEqual(m.embed_live, [True])  # a file job waits for the live embed
+
+    def test_send_failure_keeps_turns(self):
+        from starlette.websockets import WebSocket, WebSocketDisconnect
+        real, failed = WebSocket.send_json, []
+
+        async def send_json(self_, data, mode="text"):
+            if data.get("is_final") and not failed:
+                failed.append(1)
+                raise WebSocketDisconnect(1006)  # the client is gone just as the final goes out
+            return await real(self_, data, mode)
+
+        c = self.client(FakeLiveModels(period=20))
+        with mock.patch.object(WebSocket, "send_json", send_json):
+            with c.websocket_connect(self.SQ) as ws:
+                st = ws.receive_json()
+                ws.send_json(self.configure())
+                ws.send_bytes(pcm(12.0))
+                ws.send_json({"type": "Finalize"})
+                time.sleep(0.5)
+                self.drop(ws)
+            with c.websocket_connect(f"{self.SQ}&session={st['session']}") as ws:
+                self.assertIs(ws.receive_json()["resumed"], True)
+                ws.send_json({"type": "CloseStream"})
+                got = self.until(ws, "Metadata")
+        self.assertIn(SPK1, [g.get("known") for g in got if g.get("type") == "SpeakerMatch"])
+
+    def test_plain_listen_ignores_configure(self):
+        with self.client(FakeLiveModels(period=20)).websocket_connect("/v1/listen?interim_results=false") as ws:
+            ws.receive_json()
+            ws.send_json(self.configure(model="other"))
+            ws.send_bytes(pcm(12.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertTrue(ws.receive_json()["is_final"])  # no Error, no SpeakerMatch first
+            ws.send_json({"type": "CloseStream"})
+            self.assertEqual(ws.receive_json()["type"], "Metadata")
+
+    def test_plain_listen_has_no_speakers(self):
+        with self.client(FakeLiveModels()).websocket_connect("/v1/listen?interim_results=false") as ws:
+            self.assertEqual(ws.receive_json(), {"type": "Status", "state": "ready"})
+            ws.send_bytes(pcm(2.0))
+            ws.send_json({"type": "Finalize"})
+            self.assertNotIn("speaker", ws.receive_json()["channel"]["alternatives"][0]["words"][0])
+            self.drop(ws)
 
     def test_listen_decode_error_logs_and_closes_1011(self):
         m = FakeLiveModels()

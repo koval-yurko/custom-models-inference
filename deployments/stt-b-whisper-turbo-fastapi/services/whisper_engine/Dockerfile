@@ -19,17 +19,22 @@ RUN python3 -c "import glob, site; print('\n'.join(sorted(glob.glob(site.getsite
       > /etc/ld.so.conf.d/nvidia-pip.conf && ldconfig \
     && for f in $(python3 -c "import ctranslate2, glob, os; d = os.path.dirname(ctranslate2.__file__); print(' '.join(glob.glob(d + '/*.so*') + glob.glob(d + '.libs/*.so*')))"); do \
          if ldd "$f" | grep 'not found' | grep -v 'libcuda.so'; then echo "missing library for $f"; exit 1; fi; done \
-    && python3 -c "import torch, ctranslate2, faster_whisper, pyannote.audio, websockets; print('torch', torch.__version__, 'ctranslate2', ctranslate2.__version__, 'faster_whisper', faster_whisper.__version__, 'pyannote', pyannote.audio.__version__)"
+    && python3 -c "import torch, ctranslate2, faster_whisper, pyannote.audio, websockets, transformers; print('torch', torch.__version__, 'ctranslate2', ctranslate2.__version__, 'faster_whisper', faster_whisper.__version__, 'pyannote', pyannote.audio.__version__)"
 
 # Whisper large-v3-turbo in CTranslate2 format (MIT, 1.62 GB, not gated), pinned to 1 commit. The repo moved from
 # mobiuslabsgmbh/ to dropbox-dash/ (Hugging Face redirects the old name).
 RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='dropbox-dash/faster-whisper-large-v3-turbo', revision='0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf', local_dir='/opt/whisper')" \
     && rm -rf /opt/whisper/.cache
 
+# Nemotron 3 Diarization (OpenMDW-1.1, 100M parameters, not gated) for /v1/listen/speakers, pinned to 1 commit. Only the
+# Transformers files (about 0.4 GB); the .nemo and .gguf copies of the repo are not needed.
+RUN python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='nvidia/Nemotron-3-Diarization', revision='52a432672732425e4c19765b9fec9b5810e6f4ba', local_dir='/opt/nemotron-diar', allow_patterns=['config.json', 'processor_config.json', 'model.safetensors'])" \
+    && rm -rf /opt/nemotron-diar/.cache
+
 COPY stt-a-qwen3-asr-diar/services/speech_engine/speech_engine/ speech_engine/
 COPY stt-b-whisper-turbo-fastapi/services/whisper_engine/whisper_engine/ whisper_engine/
 # Pyannote comes from GCS (AIP_STORAGE_URI) or a volume (MODEL), never from the Hugging Face Hub.
-ENV HF_HUB_OFFLINE=1 WHISPER_DIR=/opt/whisper
+ENV HF_HUB_OFFLINE=1 WHISPER_DIR=/opt/whisper DIAR_DIR=/opt/nemotron-diar
 
 # 1 process, 1 Uvicorn worker: each process loads the models again. whisper_engine.main reads PORT or AIP_HTTP_PORT.
 ENTRYPOINT ["python3", "-m", "whisper_engine.main"]

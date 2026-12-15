@@ -37,7 +37,7 @@ def py_tests(d):
                   " (run it with: uv run --with fastapi --with httpx --with numpy --with python-multipart"
                   " python -m unittest tests.test_main)")
             mods = [m for m in mods if m != "tests.test_main"]
-        for np_mod in ("tests.test_speakers", "tests.test_live"):
+        for np_mod in ("tests.test_speakers", "tests.test_live", "tests.test_speakers_live", "tests.test_live_names"):
             if np_mod in mods and not importlib.util.find_spec("numpy"):
                 print(f"  note {name(folder)}/{np_mod.replace('.', '/')}.py skipped: numpy is not installed"
                       f" (run it with: uv run --with numpy python -m unittest {np_mod})")
