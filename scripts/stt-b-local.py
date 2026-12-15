@@ -88,8 +88,25 @@ def port_free(port):
         return s.connect_ex(("127.0.0.1", port)) != 0
 
 
+DONE = ".install-complete"
+
+
 def pyannote_ready():
-    return (LOCAL / "weights" / "pyannote" / "config.yaml").exists()
+    # A marker, not config.yaml: config.yaml is copied first, so it also exists after a broken download.
+    return (LOCAL / "weights" / "pyannote" / DONE).exists()
+
+
+def gcs_files(listing, src):
+    """`gcloud storage ls -r` lines -> file paths relative to src (folder and "<folder>:" header lines dropped)."""
+    return [u[len(src) + 1:] for u in listing.split() if u.startswith(src + "/") and not u.endswith(("/", ":"))]
+
+
+def gcloud(args, env, project):
+    """Run gcloud; on failure exit with its stderr, the bucket name hidden (GCP_PROJECT_ID is a .env value)."""
+    r = subprocess.run(["gcloud", *args], env=env, text=True, capture_output=True)
+    if r.returncode:
+        sys.exit(f"gcloud storage {args[1]} failed:\n" + r.stderr.replace(project, "<project>"))
+    return r.stdout
 
 
 def hf_access(token):
@@ -148,25 +165,29 @@ def install(args):
              WHISPER_REPO, rev, str(whisper)])
     pyannote = LOCAL / "weights" / "pyannote"
     if pyannote_ready():
-        print(f"skip {pyannote}: config.yaml exists")
+        print(f"skip {pyannote}: {DONE} exists")
     elif os.environ.get("GCP_PROJECT_ID"):
-        src = f"gs://{os.environ['GCP_PROJECT_ID']}-models/{GCS_PYANNOTE}"
+        project = os.environ["GCP_PROJECT_ID"]
+        src = f"gs://{project}-models/{GCS_PYANNOTE}"
         env = gcloud_env()
-        objects = subprocess.run(["gcloud", "storage", "ls", "-r", f"{src}/**"], env=env, text=True, check=True,
-                                 capture_output=True).stdout.split()
-        for uri in objects:
-            dest = pyannote / uri[len(src) + 1:]
-            if uri.endswith("/") or dest.exists():
+        for rel in gcs_files(gcloud(["storage", "ls", "-r", f"{src}/**"], env, project), src):
+            dest = pyannote / rel
+            if dest.exists():
                 continue
+            print(f"copy <project>-models/{GCS_PYANNOTE}/{rel}", flush=True)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            run(["gcloud", "storage", "cp", uri, str(dest)], env=env)
+            part = dest.with_name(dest.name + ".part")
+            gcloud(["storage", "cp", f"{src}/{rel}", str(part)], env, project)
+            part.rename(dest)  # only a complete file gets its real name, so the skip above is safe
+        (pyannote / DONE).touch()
     else:
         if not os.environ.get("HF_TOKEN"):
             sys.exit("set GCP_PROJECT_ID (weights bucket) or HF_TOKEN (Hugging Face) in .env for the Pyannote weights")
         rev = pyannote_revision((STT_B / "main.tf").read_text())
         run([str(py), "-c", "import sys; from huggingface_hub import snapshot_download; "
              "snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])",
-             PYANNOTE_REPO, rev, str(pyannote)])  # huggingface_hub reads HF_TOKEN from the environment
+             PYANNOTE_REPO, rev, str(pyannote)])  # huggingface_hub reads HF_TOKEN and resumes a broken download
+        (pyannote / DONE).touch()
     print("install done. Next: ./scripts/stt-b-local.py start")
     return 0
 

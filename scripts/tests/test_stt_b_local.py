@@ -32,3 +32,8 @@ class Pure(unittest.TestCase):
     def test_pyannote_revision_from_the_real_main_tf(self):
         text = (ROOT / "deployments/stt-b-whisper-turbo-fastapi/main.tf").read_text()
         self.assertEqual(m.pyannote_revision(text), "3533c8cf8e369892e6b79ff1bf80f7b0286a54ee")
+
+    def test_gcs_files_drops_folders_and_keeps_relative_paths(self):
+        src = "gs://p-models/stt-a-qwen3-asr-diar/pyannote"
+        listing = f"{src}/:\n{src}/config.yaml\n{src}/embedding/:\n{src}/embedding/pytorch_model.bin\n"
+        self.assertEqual(m.gcs_files(listing, src), ["config.yaml", "embedding/pytorch_model.bin"])
