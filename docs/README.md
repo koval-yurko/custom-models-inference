@@ -11,6 +11,7 @@ Short guides with diagrams. Details are in [`infra/README.md`](../infra/README.m
 | [auth-and-ui.md](auth-and-ui.md) | Keys and tokens, the test UI, common errors |
 | [research/16](research/16-streaming-stt-websocket.md) | STT-A and STT-B (files) and the new STT-B live mode: paths, engines, decisions |
 | [research/17](research/17-stt-b-live-speakers.md) | Speaker labels in the STT-B live transcript: streaming diarizer, protocol, reconnect, decisions |
+| [research/17](research/17-stt-b-local-mac.md) | STT-B on a MacBook with live streaming and speakers: faster-whisper and Pyannote on MPS, partials every 2 s, launchd service, Cloudflare Tunnel straight to the engine with `LOCAL_API_KEY` |
 | [openai-clients.md](openai-clients.md) | How an OpenAI-style client (Meetily) calls the LLM and batch STT: base URL, key, model, limits |
 
 Older notes: [`research/`](research/) (options and prices) and [`specs/`](specs/) (design and plans, dated).
