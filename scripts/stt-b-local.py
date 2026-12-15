@@ -7,9 +7,12 @@ Run from anywhere (loads the repo .env itself; no direnv needed):
   ./scripts/stt-b-local.py install               # venv (uv, Python 3.12), requirements-mac.txt, weights; skips what exists
   ./scripts/stt-b-local.py start [--port 8080]   # the server in the foreground (needs LOCAL_API_KEY, 32+ characters)
   ./scripts/stt-b-local.py test [--live]         # 2-voice WAV -> /v1/audio/transcriptions; --live: /v1/listen
+  ./scripts/stt-b-local.py service install|status|restart|logs|uninstall   # LaunchAgent of the server
+  ./scripts/stt-b-local.py tunnel install|run|status|uninstall             # LaunchAgent of cloudflared (needs CLOUDFLARE_TUNNEL_TOKEN)
+  ./scripts/stt-b-local.py uninstall             # both agents, then deletes .local/stt-b/
 Everything goes to .local/stt-b/ (venv/, weights/whisper/, weights/pyannote/, data/). It never prints a .env value.
 """
-import argparse, json, os, platform, re, shutil, socket, subprocess, sys, urllib.error, urllib.request, uuid
+import argparse, json, os, platform, plistlib, re, shutil, socket, subprocess, sys, urllib.error, urllib.request, uuid
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -200,7 +203,7 @@ def start(args):
     py = venv_python()
     if not py.exists():
         sys.exit("no venv: run ./scripts/stt-b-local.py install first")
-    # execve: the server takes over this process, so launchd (Task 4) supervises the server itself.
+    # execve: the server takes over this process, so launchd supervises the server itself.
     os.execve(py, [str(py), "-m", "whisper_engine.main"], server_env(os.environ, LOCAL, args.port))
 
 
@@ -259,6 +262,118 @@ def test(args):
     return 0 if answer.get("words") else 1
 
 
+SERVER_LABEL = "com.custom-models.stt-b-local"
+TUNNEL_LABEL = "com.custom-models.stt-b-tunnel"
+AGENTS = Path.home() / "Library" / "LaunchAgents"
+
+
+def plist(label, args, log):
+    # No secret here: the agent runs a subcommand that loads .env itself.
+    return plistlib.dumps({
+        "Label": label, "ProgramArguments": list(args), "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
+        "StandardOutPath": str(log), "StandardErrorPath": str(log), "WorkingDirectory": str(ROOT),
+        "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}})
+
+
+def domain(label=None):
+    d = f"gui/{os.getuid()}"
+    return f"{d}/{label}" if label else d
+
+
+def agent_install(label, args, log_name):
+    log = LOCAL / "logs" / log_name
+    log.parent.mkdir(parents=True, exist_ok=True)
+    f = AGENTS / f"{label}.plist"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(plist(label, args, log))
+    subprocess.run(["launchctl", "bootout", domain(label)], capture_output=True)  # reload when it is loaded already
+    run(["launchctl", "bootstrap", domain(), str(f)])
+    print(f"{label} loaded. Log: {log}")
+    return 0
+
+
+def agent_uninstall(label):
+    subprocess.run(["launchctl", "bootout", domain(label)], capture_output=True)
+    (AGENTS / f"{label}.plist").unlink(missing_ok=True)
+    print(f"{label} removed")
+    return 0
+
+
+def agent_state(label):
+    """state, pid and last exit code from `launchctl print`; never the environment block (it can hold values)."""
+    r = subprocess.run(["launchctl", "print", domain(label)], capture_output=True, text=True)
+    if r.returncode:
+        print(f"{label}: not loaded")
+        return False
+    for line in r.stdout.splitlines():
+        if re.match(r"\t(state|pid|last exit code) = ", line):
+            print(f"{label}: {line.strip()}")
+    return True
+
+
+def health_code(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (urllib.error.URLError, TimeoutError):
+        return None
+
+
+def service(args):
+    label = SERVER_LABEL
+    if args.action == "install":
+        err = check_key(os.environ.get("LOCAL_API_KEY"))
+        if err:
+            print(err, file=sys.stderr)
+            return 2
+        return agent_install(label, [str(Path(__file__).resolve()), "start"], "server.log")
+    if args.action == "status":
+        loaded = agent_state(label)
+        print(f"health: {health_code(args.port)}")
+        return 0 if loaded else 1
+    if args.action == "restart":
+        run(["launchctl", "kickstart", "-k", domain(label)])
+        return 0
+    if args.action == "logs":
+        log = LOCAL / "logs" / "server.log"
+        print("\n".join(log.read_text(errors="replace").splitlines()[-40:]) if log.exists() else f"no log yet: {log}")
+        return 0
+    return agent_uninstall(label)
+
+
+def tunnel(args):
+    label = TUNNEL_LABEL
+    token = os.environ.get("CLOUDFLARE_TUNNEL_TOKEN")
+    if args.action == "install":
+        if not shutil.which("cloudflared"):
+            print("cloudflared is missing: brew install cloudflared", file=sys.stderr)
+            return 2
+        if not token:
+            print("CLOUDFLARE_TUNNEL_TOKEN is not set in .env", file=sys.stderr)
+            return 2
+        return agent_install(label, [str(Path(__file__).resolve()), "tunnel", "run"], "tunnel.log")
+    if args.action == "run":
+        exe = shutil.which("cloudflared")
+        if not exe or not token:
+            print("cloudflared or CLOUDFLARE_TUNNEL_TOKEN is missing", file=sys.stderr)
+            return 2
+        # The token goes in the environment, not in argv, so `ps` does not show it.
+        os.execvpe(exe, [exe, "tunnel", "--no-autoupdate", "run"], {**os.environ, "TUNNEL_TOKEN": token})
+    if args.action == "status":
+        return 0 if agent_state(label) else 1
+    return agent_uninstall(label)
+
+
+def uninstall(args):
+    tunnel(argparse.Namespace(action="uninstall"))
+    service(argparse.Namespace(action="uninstall"))
+    shutil.rmtree(LOCAL, ignore_errors=True)
+    print(f"deleted {LOCAL}")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -271,6 +386,13 @@ def main():
             c.add_argument("--port", type=int, default=8080)
         if name == "test":
             c.add_argument("--live", action="store_true")
+    for name, fn, actions in [("service", service, ["install", "status", "restart", "logs", "uninstall"]),
+                              ("tunnel", tunnel, ["install", "run", "status", "uninstall"])]:
+        c = sub.add_parser(name, help=f"LaunchAgent: {'/'.join(actions)}")
+        c.set_defaults(fn=fn)
+        c.add_argument("action", choices=actions)
+        c.add_argument("--port", type=int, default=8080)
+    sub.add_parser("uninstall", help="remove both agents and .local/stt-b/").set_defaults(fn=uninstall)
     args = p.parse_args()
     load_env()
     return args.fn(args)

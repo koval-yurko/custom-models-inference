@@ -1,4 +1,4 @@
-import importlib.util, pathlib, unittest
+import importlib.util, pathlib, plistlib, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 ROOT = HERE.parent
@@ -37,3 +37,13 @@ class Pure(unittest.TestCase):
         src = "gs://p-models/stt-a-qwen3-asr-diar/pyannote"
         listing = f"{src}/:\n{src}/config.yaml\n{src}/embedding/:\n{src}/embedding/pytorch_model.bin\n"
         self.assertEqual(m.gcs_files(listing, src), ["config.yaml", "embedding/pytorch_model.bin"])
+
+    def test_plist_has_no_secret_and_has_homebrew_path(self):
+        data = plistlib.loads(m.plist("com.custom-models.stt-b-local", ["/r/scripts/stt-b-local.py", "start"], pathlib.Path("/r/l.log")))
+        self.assertTrue(data["RunAtLoad"] and data["KeepAlive"])
+        self.assertEqual(data["ThrottleInterval"], 10)
+        self.assertIn("/opt/homebrew/bin", data["EnvironmentVariables"]["PATH"])
+        self.assertEqual(list(data["EnvironmentVariables"]), ["PATH"])
+        self.assertEqual(data["ProgramArguments"], ["/r/scripts/stt-b-local.py", "start"])
+        self.assertEqual((data["StandardOutPath"], data["StandardErrorPath"]), ("/r/l.log", "/r/l.log"))
+        self.assertEqual(data["WorkingDirectory"], str(ROOT))
