@@ -34,5 +34,6 @@ if __name__ == "__main__":
 
     # IPv4 on every platform. Not "::": asyncio sets IPV6_V6ONLY on it, and the Runpod health probe comes over IPv4.
     # No permessage-deflate: Modal closes a WebSocket at once when it is negotiated (research 16, evidence fact 4).
-    uvicorn.run(create_live_app(RealModels, os.environ["AUDIO_BUCKET"]), host="0.0.0.0", port=port(os.environ), workers=1,
+    uvicorn.run(create_live_app(RealModels, os.environ.get("AUDIO_BUCKET", "")),
+                host=os.environ.get("HOST", "0.0.0.0"), port=port(os.environ), workers=1,
                 ws_per_message_deflate=False)

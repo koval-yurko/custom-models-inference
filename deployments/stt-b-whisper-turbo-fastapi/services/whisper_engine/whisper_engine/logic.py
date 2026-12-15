@@ -6,6 +6,8 @@ STT-A build_response makes the answer.
 """
 from __future__ import annotations
 
+from typing import Mapping
+
 from speech_engine.logic import Turn, Word
 
 MODEL = "whisper-turbo-diar"
@@ -16,6 +18,12 @@ WHISPER_LANGS = frozenset(
     "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id "
     "is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si "
     "sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh yue".split())
+
+
+def device_of(environ: Mapping[str, str]) -> tuple[str, str]:
+    """-> (device, Whisper compute type); the defaults are the cloud (CUDA, float16)."""
+    return environ.get("STT_DEVICE", "cuda"), environ.get("WHISPER_COMPUTE", "float16")
+
 
 # Whisper word: (text with its leading space, start, end, segment index).
 AsrWord = tuple[str, float, float, int]

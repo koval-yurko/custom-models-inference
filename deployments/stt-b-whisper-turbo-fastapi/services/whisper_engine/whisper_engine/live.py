@@ -11,6 +11,7 @@ Times are seconds from the start of the connection. The decoder is blocking; the
 """
 from __future__ import annotations
 
+import os
 import string
 from datetime import datetime, timezone
 from typing import Callable
@@ -20,7 +21,7 @@ import numpy as np
 from whisper_engine.logic import AsrWord
 
 SR = 16000
-PARTIAL_SECONDS = 1.0
+PARTIAL_SECONDS = float(os.environ.get("LIVE_PARTIAL_SECONDS", "1.0"))  # a slower machine sets more
 LONG_SECONDS = 12.0
 AGREE_MARGIN = 1.0
 MIN_CHUNK_SECONDS = 1.0
