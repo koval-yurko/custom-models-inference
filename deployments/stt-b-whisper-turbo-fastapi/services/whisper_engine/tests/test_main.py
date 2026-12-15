@@ -600,3 +600,59 @@ class ListenTest(unittest.TestCase):
                 ws.send_bytes(pcm(2.0))
                 ws.send_json({"type": "Finalize"})
                 self.assertEqual(self.closed_code(ws), 1011)
+
+
+KEY = "k" * 32
+
+
+class AccessTest(unittest.TestCase):
+    def setUp(self):
+        from whisper_engine.main import create_live_app
+        self.m = FakeLiveModels()
+        self.c = TestClient(create_live_app(lambda: self.m, "B", api_key=KEY))
+        self.c.__enter__()
+        self.addCleanup(self.c.__exit__, None, None, None)
+        for _ in range(100):
+            if self.c.get("/health").status_code == 200:
+                break
+            time.sleep(0.05)
+
+    def test_no_key_401_with_cors(self):
+        r = self.c.post("/v1/audio/transcriptions")
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.json(), {"error": "unauthorized"})
+        self.assertEqual(r.headers["access-control-allow-origin"], "*")
+
+    def test_wrong_key_401(self):
+        self.assertEqual(self.c.post("/v1/audio/transcriptions", headers={"x-api-key": "x" * 32}).status_code, 401)
+
+    def test_three_key_forms_pass_the_check(self):
+        for h in ({"x-api-key": KEY}, {"authorization": f"Bearer {KEY}"}, {"authorization": f"Token {KEY}"}):
+            self.assertNotEqual(self.c.post("/v1/audio/transcriptions", headers=h).status_code, 401)
+
+    def test_health_and_ping_need_no_key(self):
+        self.assertNotEqual(self.c.get("/health").status_code, 401)
+        self.assertNotEqual(self.c.get("/ping").status_code, 401)
+
+    def test_options_preflight_needs_no_key(self):
+        r = self.c.options("/v1/listen")
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(r.headers["access-control-allow-headers"], "content-type, x-api-key, authorization")
+
+    def test_websocket_without_key_is_closed_before_accept(self):
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect) as e:
+            with self.c.websocket_connect("/v1/listen"):
+                pass
+        self.assertEqual(e.exception.code, 1008)
+
+    def test_websocket_with_token_key_gets_ready(self):
+        with self.c.websocket_connect("/v1/listen", headers={"authorization": f"Token {KEY}"}) as ws:
+            self.assertEqual(ws.receive_json(), {"type": "Status", "state": "ready"})
+            ws.close()
+            time.sleep(0.3)  # the route must end before TestClient exits (as ListenTest.drop)
+
+    def test_no_api_key_no_middleware(self):
+        from whisper_engine.main import create_live_app
+        with TestClient(create_live_app(lambda: self.m, "B")) as c:
+            self.assertNotEqual(c.post("/v1/audio/transcriptions").status_code, 401)

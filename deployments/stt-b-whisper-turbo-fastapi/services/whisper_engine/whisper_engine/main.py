@@ -7,12 +7,13 @@ and the live WebSockets /v1/listen and /v1/listen/speakers (whisper_engine/liste
 import os
 
 from speech_engine.main import SETUP, create_app, port
+from whisper_engine.access import KeyCheck
 from whisper_engine.listen import add_listen_route
 from whisper_engine.logic import WHISPER_LANGS
 from whisper_engine.pipeline import transcribe
 
 
-def create_live_app(load, audio_bucket: str):
+def create_live_app(load, audio_bucket: str, api_key: str | None = None):
     """The STT-A app plus /v1/listen and /v1/listen/speakers. The holder keeps the loaded models, which create_app keeps private."""
     holder = {}
 
@@ -24,7 +25,7 @@ def create_live_app(load, audio_bucket: str):
     add_listen_route(app, lambda: holder.get("m"))
     add_listen_route(app, lambda: holder.get("m"), "/v1/listen/speakers", speakers=True, audio_bucket=audio_bucket,
                      own_model=SETUP["diarization"])
-    return app
+    return KeyCheck(app, api_key) if api_key else app
 
 
 if __name__ == "__main__":
@@ -34,6 +35,7 @@ if __name__ == "__main__":
 
     # IPv4 on every platform. Not "::": asyncio sets IPV6_V6ONLY on it, and the Runpod health probe comes over IPv4.
     # No permessage-deflate: Modal closes a WebSocket at once when it is negotiated (research 16, evidence fact 4).
-    uvicorn.run(create_live_app(RealModels, os.environ.get("AUDIO_BUCKET", "")),
+    uvicorn.run(create_live_app(RealModels, os.environ.get("AUDIO_BUCKET", ""),
+                                    os.environ.get("LOCAL_API_KEY") or None),
                 host=os.environ.get("HOST", "0.0.0.0"), port=port(os.environ), workers=1,
                 ws_per_message_deflate=False)
