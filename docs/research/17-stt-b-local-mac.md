@@ -1,6 +1,6 @@
 # Research 17: STT-B on a MacBook, with live streaming and speakers, as a local run of the same engine
 
-- Status: proposed, not built. Design: [`../specs/2026-12-15-stt-b-local-mac-design.md`](../specs/2026-12-15-stt-b-local-mac-design.md) (approved). Spikes 1 to 5 ran on 2026-12-15 (see [Evidence](#evidence-spikes-1-to-5-on-the-m4-pro)). All questions are decided: A2 (faster-whisper on the CTranslate2 MPS backend), S1 (our engine, the device from the env), P1 (Pyannote on MPS), K1 (native Python virtual environment). L1 (launchd LaunchAgent, started at login), M3 (Cloudflare Tunnel straight to the Mac, the engine checks `LOCAL_API_KEY` from `.env` and adds CORS; no API Gateway, no CORS proxy). C2 (the tunnel is made by hand in the dashboard), G3 (live first, partials every 2 s on the Mac). A build card uses the decided options.
+- Status: built on branch `stt-b-local-mac`; local gates 1 to 5, 6 (`kill -9`) and 7 (`127.0.0.1`) pass, gate 10 fails on the live latency during a file job (1.41 s, limit 1.3 s); gates 6 (login), 8, 9 open (see [Evidence: build gates](#evidence-build-gates-on-the-m4-pro)). Design: [`../specs/2026-12-15-stt-b-local-mac-design.md`](../specs/2026-12-15-stt-b-local-mac-design.md) (approved). Spikes 1 to 5 ran on 2026-12-15 (see [Evidence](#evidence-spikes-1-to-5-on-the-m4-pro)). All questions are decided: A2 (faster-whisper on the CTranslate2 MPS backend), S1 (our engine, the device from the env), P1 (Pyannote on MPS), K1 (native Python virtual environment). L1 (launchd LaunchAgent, started at login), M3 (Cloudflare Tunnel straight to the Mac, the engine checks `LOCAL_API_KEY` from `.env` and adds CORS; no API Gateway, no CORS proxy). C2 (the tunnel is made by hand in the dashboard), G3 (live first, partials every 2 s on the Mac). A build card uses the decided options.
 - Date: 2026-12-15.
 - Cost of this research: $0 (web research and a code read, no run).
 
@@ -191,7 +191,7 @@ sequenceDiagram
 | `.gitignore` | Add `.local/` (virtual environment, weights, logs) |
 | `deployments/stt-b-whisper-turbo-fastapi/README.md` | New section "Local Mac" with the commands below |
 | `docs/scripts.md` | 1 row for `scripts/stt-b-local.py` |
-| `.../whisper_engine/access.py` | New. 1 ASGI middleware, on only when `LOCAL_API_KEY` is set: the key check of the CORS proxy (`x-api-key`, `Authorization: Bearer`, `Authorization: Token` for the WebSocket, `hmac.compare_digest`, `401` with the same JSON body) for HTTP and WebSocket, except `GET /health`, `GET /ping` and `OPTIONS`. the same CORS headers as the proxy, added by the middleware itself (`*`, `GET, POST, OPTIONS`, `content-type, x-api-key, authorization`) |
+| `.../whisper_engine/access.py` | New. 1 ASGI middleware, on only when `LOCAL_API_KEY` is set: the key check of the CORS proxy (`x-api-key`, `Authorization: Bearer`, `Authorization: Token` for the WebSocket, `hmac.compare_digest`, `401` with the same JSON body) for HTTP and WebSocket, except `GET /health`, `GET /ping` and `OPTIONS`. The same CORS headers as the proxy, added by the middleware itself (`*`, `GET, POST, OPTIONS`, `content-type, x-api-key, authorization`) |
 | `.../whisper_engine/tests/test_access.py` | New. No key, a wrong key, each of the 3 key forms, `OPTIONS` with no key, `/health` with no key, a WebSocket with no key (closed) |
 | `.../whisper_engine/main.py` | Also adds `access.py` when `LOCAL_API_KEY` is set. The cloud image does not set it, so the cloud path does not change |
 | `scripts/stt-b-local.py` | Subcommands `run` and `tunnel run` load `.env` and start the server or `cloudflared`. The LaunchAgents call them, so no secret is in a plist. New subcommands `tunnel install`, `tunnel status`, `tunnel uninstall`. `doctor` fails when `LOCAL_API_KEY` is missing or shorter than 32 characters. `test` sends the key |
@@ -538,6 +538,23 @@ Setup:
 | 6 | Memory (partial) | The mlx-whisper run of spike 2 | Process RSS 2.5 GB, MLX peak 2.9 GB, but the torch MPS driver held 10.5 GB after Pyannote. Gate 5 needs a full run with option A2 and `torch.mps.empty_cache()` after each file job |
 
 Clean-up: no cloud resource made. The spike scripts are deleted. Local data, weights and the venv (3 GB) are in `.local/stt-b-spike/` (git-ignored); the build can reuse the weights.
+
+## Evidence: build gates on the M4 Pro
+
+Date: 2026-12-16. MacBook Pro M4 Pro, 24 GB. $0 (local only). The built code ran as the LaunchAgent `com.custom-models.stt-b-local` on `127.0.0.1:8080` (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`). File jobs used `POST /v1beta/interactions` (verbatim, speakers, word times). Live sessions used `spike/listen_client.py --gate 3 --language en`. Scores: the repo scoring code against the same references as the spikes. Baselines: Modal STT-B versions `20261130T223510Z-d4a8` (Zoom) and `20261202T074559Z-5f70` (`two.wav`). The stored `two.wav` reference has the times and the speaker in the text, so the scores below use a clean copy (speaker and text only). The throwaway measurement scripts are deleted.
+
+| Gate | Test | Result |
+|---|---|---|
+| 1 | Zoom file (988.9 s) through the server | **Pass.** 125.0 s: asr 89.8 s, diarize 34.4 s, decode 0.6 s. Real-time factor 7.9 (limit: 165 s) |
+| 2 | Live, 3 min of the Zoom audio (from 60 s) at real time; `two.wav` | **Pass.** 36 finals: `latency_p50` 1.03 s, p90 1.46 s, max 1.81 s. `two.wav`: 1 final, 1.17 s |
+| 3 | Pyannote on `two.wav`, MPS and CPU, the weights of the build; the server log | **Pass.** Both: 2 speakers, 3 turns, the same times (difference 0.00 s). MPS 1.35 s, CPU 0.75 s. Log: only the known `torchcodec` warning and the CTranslate2 "MPS backend is experimental" warning |
+| 4 | WER, cpWER and DER against Modal | **Pass.** Zoom: WER 10.44 % (Modal 10.59 %), cpWER 12.68 % (13.37 %), DER 10.3 % (9.9 %), 4 speakers found (5 in the reference). `two.wav`: WER 2.70 % and cpWER 2.70 %, the same as Modal |
+| 5 | `footprint -p <pid>` of the server process after 3 file jobs (2 Zoom) and 3 live sessions | **Pass.** `phys_footprint_peak` 7,368 MB (limit: 8 GB), reached in the first Zoom job. 2.8 to 3.2 GB between jobs |
+| 6 | `kill -9` of the server process, then `service status` and `/health` | **Pass.** New process after 0.7 s, `/health` `200` after 6.1 s (model load included; the first start after install took about 65 s). Logout and login: open |
+| 7 | Key lock on `127.0.0.1`; `AccessTest` (8 unit tests) | **Pass.** No key or a wrong key: `401` with the CORS headers. The 3 key forms: `400` for an empty body (past the lock). `OPTIONS`: `204` with the CORS headers. `/health`, `/ping`: `200`. WebSocket with no key or a wrong key: `403` on the handshake, with the key: `Status ready`. The tunnel part: open |
+| 10 | 10 min live session at real time, the Zoom file job from second 10 | **Fail (latency).** The file job took 189.7 s (asr 134.6 s, diarize 54.3 s) and ended 401 s before the live session ended: this part passes. Live during the file job: 37 finals, `latency_p50` 1.41 s, p90 2.12 s, max 2.39 s (limit: p50 1.3 s). After the file job: 80 finals, p50 1.00 s |
+| 8, 9 | Tunnel | Open: they need the tunnel (the user) |
+| Install | `install` with the marker removed and 1 small Pyannote file deleted | Lists the GCS Pyannote folder, copies only the missing file, skips the rest and writes `.install-complete`. The output shows `<project>` in place of the project ID. A run with the marker prints a skip line |
 
 ## Sources
 

@@ -332,7 +332,23 @@ Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `we
 8. In a second terminal, run `./scripts/stt-b-local.py test` (a 2-voice WAV made with `say` to `POST /v1/audio/transcriptions`, prints words and speakers) and `./scripts/stt-b-local.py test --live` (the same WAV to `ws://127.0.0.1:8080/v1/listen`).
 9. Stop `start`. Run `./scripts/stt-b-local.py service install`. This makes the LaunchAgent `com.custom-models.stt-b-local`: the server starts now, at each login and after a crash. No secret is in the plist.
 
-First results on the M4 Pro (24 GB), 2026-12-16: health `200` about 65 s after the start. File test: 35 words, 2 speakers. Live test: finals with a latency of 1.80 s and 1.22 s. The full gate table follows later.
+### Gate results on the M4 Pro
+
+MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`. Data: the Zoom meeting (16.5 min, 5 speakers in the reference) and `two.wav` (12.6 s, 2 speakers). Rules: [research 17, "Gates before the build"](../../docs/research/17-stt-b-local-mac.md#gates-before-the-build).
+
+| Gate | Date | Result | Pass/fail |
+|---|---|---|---|
+| 1. File speed | 2026-12-16 | Zoom file in 125.0 s (asr 89.8 s, diarize 34.4 s), real-time factor 7.9 | Pass |
+| 2. Live latency | 2026-12-16 | 3 min of the Zoom audio: 36 finals, `latency_p50` 1.03 s, p90 1.46 s, max 1.81 s. `two.wav`: 1 final, 1.17 s | Pass |
+| 3. Pyannote on MPS | 2026-12-16 | `two.wav`: 2 speakers and 3 turns on MPS and on the CPU, the same times. The server log has no MPS error | Pass |
+| 4. Quality against Modal | 2026-12-16 | Zoom: WER 10.44 % (Modal 10.59 %), cpWER 12.68 % (13.37 %), DER 10.3 % (9.9 %). `two.wav`: WER 2.70 %, the same as Modal | Pass |
+| 5. Memory | 2026-12-16 | `phys_footprint_peak` 7,368 MB (`footprint -p <pid>`) after 3 file jobs (2 of them the Zoom file) and 3 live sessions in 1 process. The peak was there after the first Zoom job. 2.8 to 3.2 GB between jobs | Pass |
+| 6. Restart, `kill -9` | 2026-12-16 | New process after 0.7 s, `/health` `200` after 6.1 s (model load included) | Pass |
+| 6. Restart, logout and login | - | - | Open: needs the user (log in) |
+| 7. Key lock on `127.0.0.1` | 2026-12-16 | No key or a wrong key: `401` with the CORS headers. `x-api-key`, `Bearer` and `Token`: not `401`. `OPTIONS`: `204` with the CORS headers. `/health` and `/ping`: `200`. WebSocket with no key or a wrong key: `403` on the handshake | Pass (the tunnel part is open) |
+| 8. Live through the tunnel | - | - | Open: needs the user (tunnel) |
+| 9. Cloudflare limit | - | - | Open: needs the user (tunnel) |
+| 10. File job during live | 2026-12-16 | 10 min live session at real time, Zoom file job from second 10. The file job took 189.7 s and ended 401 s before the live session ended. Live `latency_p50` during the file job 1.41 s (p90 2.12 s, max 2.39 s); after it 1.00 s | Fail: the latency during the file job is 0.11 s over the gate 2 limit (1.3 s). The file job part passes |
 
 ### Service commands
 
