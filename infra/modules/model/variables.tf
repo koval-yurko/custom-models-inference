@@ -90,6 +90,12 @@ variable "websocket_routes" {
   default     = []
 }
 
+variable "post_wait" {
+  description = "Seconds that the proxy waits for the answer headers of a POST to Modal or Runpod. null: 280 s (COLD_WAIT). Set it for long jobs (STT-B), below the gateway deadline of the platform. At most 1800 (the redirect limit for Modal)."
+  type        = number
+  default     = null
+}
+
 variable "proxy_invokers" {
   description = "More service accounts that may call the CORS proxy (STT-A stt_api calls the GPU through it)."
   type        = list(string)

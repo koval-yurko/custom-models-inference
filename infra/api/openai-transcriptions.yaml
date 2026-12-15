@@ -13,7 +13,7 @@ paths:
       operationId: audioTranscriptions
       description: |
         Multipart form with 1 audio file (any format ffmpeg reads, for example 16 kHz mono FLAC or WAV), at most 25 MB
-        and 30 minutes. 10 minutes of 16 kHz 16-bit mono WAV is 19.2 MB. 1 request at a time per container.
+        and 2 hours on STT-B (30 minutes before image `0.2.5`), or 30 minutes on STT-A. 10 minutes of 16 kHz 16-bit mono WAV is 19.2 MB. 1 request at a time per container.
         The answer has segments with times in seconds from the file start. A new segment starts at a pause of 0.8 s or
         more, at a sentence end after 2 s, at a speaker change (`diarize=true`), or before it grows past 30 s.
         Warm work time for 10 minutes of audio is about 20 to 40 s. A cold start takes 2 to 4 minutes: call
@@ -50,7 +50,7 @@ components:
       required: [file]
       properties:
         file: { type: string, format: binary, description: The audio file. At most 25 MB. }
-        model: { type: string, description: Any value. 1 model per service, so the value is not checked., example: whisper-1 }
+        model: { type: string, description: "Any value. 1 model per service, so the value is not checked.", example: whisper-1 }
         language:
           type: string
           description: ISO 639-1 code, for example `en`. Leave it out to detect the language. An unknown code gives `400`.

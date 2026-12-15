@@ -334,6 +334,13 @@ class ModalHops(unittest.TestCase):
         status, retry, cors, _ = self.call([(303, [("Location", "/r")], b""), None])
         self.assertEqual((status, retry, cors), (429, "30", "*"))
 
+    def test_post_wait_replaces_cold_wait_for_a_post(self):
+        from unittest import mock
+        with mock.patch.object(cp, "POST_WAIT", 1780):  # a long job: the first call and each hop may wait longer
+            self.assertEqual(self.call([(303, [("Location", "/r")], b""), (200, [], b"{}")])[0], 200)
+        self.assertEqual(FakeHops.log[0][4], 1780)
+        self.assertGreater(FakeHops.log[1][4], 1700)
+
     def test_hops_stop_at_max(self):
         hops = [(303, [("Location", "/r")], b"")] * (cp.MAX_HOPS + 1)
         status, _, _, _ = self.call(hops)

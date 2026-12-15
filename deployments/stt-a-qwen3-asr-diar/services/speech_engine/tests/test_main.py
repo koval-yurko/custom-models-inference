@@ -272,6 +272,19 @@ class MainTest(unittest.TestCase):
             r = c.post("/v1beta/interactions", json=body({**DIAR, "known_speakers": known, "embedding_model": "old"}))
         self.assertEqual(r.status_code, 400)
 
+    def test_speaker_vectors_keep_labels_in_the_next_chunk(self):
+        m = FakeModels()
+        tc = {**DIAR, "speaker_vectors": True, "embedding_model": "pyannote/x"}
+        with mock.patch.dict(main.SETUP, {"diarization": "pyannote/x"}), ready_client(m) as c:
+            first = c.post("/v1beta/interactions", json=body(tc)).json()["speakers"]
+            m.clusters = {"A": np.array([0, 0.9, 0.1]), "B": np.array([0, 0, 1.0])}  # A: spk_2 again; B: a new voice
+            r = c.post("/v1beta/interactions", json=body({**tc, "known_speakers": first}))
+            m.diarize = lambda *a: ([], {})  # a silent chunk loses nobody
+            silent = c.post("/v1beta/interactions", json=body({**tc, "known_speakers": r.json()["speakers"]}))
+        self.assertEqual([s["label"] for s in first], ["spk_1", "spk_2"])
+        self.assertEqual([words(r)[0]["speaker"], words(r)[-1]["speaker"]], ["spk_2", "spk_3"])
+        self.assertEqual(silent.json()["speakers"], r.json()["speakers"])
+
     def test_no_known_speakers_no_match_block(self):
         with ready_client(FakeModels()) as c:
             r = c.post("/v1beta/interactions", json=body())

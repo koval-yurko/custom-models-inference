@@ -70,7 +70,7 @@ components:
     ListenWord:
       type: object
       properties:
-        word: { type: string, description: The word in lower case, without punctuation. }
+        word: { type: string, description: "The word in lower case, without punctuation." }
         punctuated_word: { type: string }
         start: { type: number, description: Seconds from the start of the connection. }
         end: { type: number }

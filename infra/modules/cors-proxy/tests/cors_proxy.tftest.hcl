@@ -33,6 +33,18 @@ run "only_gateway_calls_and_proxy_predicts" {
   }
 }
 
+run "post_wait_env" {
+  command = plan
+  variables {
+    post_wait = 1780
+  }
+
+  assert {
+    condition     = output.env.POST_WAIT == "1780"
+    error_message = "post_wait sets POST_WAIT"
+  }
+}
+
 run "targets_must_be_https" {
   command = plan
   variables {

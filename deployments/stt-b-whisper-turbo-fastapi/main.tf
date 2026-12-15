@@ -78,6 +78,8 @@ module "model" {
   platforms      = local.platforms
   # GET /health on the gateway: the wake-up call of the UI (Modal gets the GET; for Vertex AI the proxy sends POST {}).
   wake = true
+  # The answer of a long file comes only at the end: the proxy waits almost as long as the gateway (modal deadline).
+  post_wait = 1780
   # Live STT (whisper_engine/listen.py): WebSocket on the gateway; the CORS proxy checks the API key and adds the Modal
   # token. services/whisper_engine/tests/test_routes_documented.py fails when an engine route is not here or in spec.routes.
   websocket_routes = ["/v1/listen"]
@@ -127,7 +129,9 @@ module "model" {
       # Up to 2 live sessions and 1 file job; live decodes do not wait for the file lock, and a file job waits while a live
       # decode runs (whisper_engine/listen.py, whisper_engine/priority.py).
       max_inputs = 3
-      timeout    = 7200 # a live session lasts 1 hour or more (the engine sends Reconnect at 3,540 s)
+      # 2 hours of audio (MAX_SECONDS): about 7 min of work (RTF 17), a cold start (3.5 min) and a wait for another job.
+      deadline = 1800
+      timeout  = 7200 # a live session lasts 1 hour or more (the engine sends Reconnect at 3,540 s)
     }
     vertex = {
       serve              = try(local.cfg.vertex.serve, true)
@@ -153,7 +157,7 @@ module "model" {
   extra_paths = { for p, methods in local.files.paths : p => {
     backend_url = data.google_cloud_run_v2_service.stt_api.uri
     methods     = methods
-    deadline    = contains(local.files.long, p) ? 300 : 30
+    deadline    = contains(local.files.long, p) ? 900 : 30 # 900 s: the limit of the STT API service (STT-A stt_api.tf)
   } }
   proxy_invokers = [data.google_service_account.stt_api.email]
 }
