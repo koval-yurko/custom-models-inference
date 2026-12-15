@@ -46,13 +46,13 @@ run "gateway_requires_api_key" {
   }
   assert {
     condition = toset(keys(module.model.openapi.paths)) == toset(flatten([for prefix in concat([""], [for p in module.model.serving_platforms : "/${p}"]) : [
-      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads", "/v1/audio/transcriptions", "/health"] : "${prefix}${p}"
+      for p in ["/v1beta/files", "/v1beta/files/{id}", "/v1beta/files/{id}/audio", "/v1beta/files/{id}/reference", "/v1beta/files/{id}/transcribe", "/v1beta/files/{id}/versions/{version_id}", "/v1beta/files/{id}/versions/{version_id}/names", "/v1beta/files/{id}/versions/{version_id}/score", "/v1beta/interactions", "/v1beta/scores", "/v1beta/speakers", "/v1beta/speakers/known", "/v1beta/speakers/{id}", "/v1beta/speakers/{id}/samples", "/v1beta/speakers/{id}/samples/{sample_id}", "/v1beta/speakers/{id}/samples/{sample_id}/audio", "/v1beta/uploads", "/v1/audio/transcriptions", "/health"] : "${prefix}${p}"
     ]]))
     error_message = "the gateway exposes the interactions, OpenAI transcriptions and files paths, the old ones and /<platform>/ for each platform that serves in deploy.yaml, plus the wake-up route GET /health"
   }
   assert {
     # The api_docs precondition already fails on an undocumented route; this checks the document itself.
-    condition     = length(output.api_docs.paths) == 18 && keys(output.api_docs.paths["/v1beta/files/{id}/reference"]) == ["delete", "get", "parameters", "put"]
+    condition     = length(output.api_docs.paths) == 19 && keys(output.api_docs.paths["/v1beta/files/{id}/reference"]) == ["delete", "get", "parameters", "put"]
     error_message = "the Swagger UI document has every gateway path once, with its methods and path parameters"
   }
   assert {

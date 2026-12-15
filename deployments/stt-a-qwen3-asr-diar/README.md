@@ -99,7 +99,7 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
      --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.1 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.3 --region=$GCP_REGION
    ```
 4. Apply. Step 1 (`hcp-sync.py`) made the Runpod secrets `slack_bot_token` and `slack_channel` (see [Runpod (own images: Slack from the container)](../../infra/README.md#runpod-own-images-slack-from-the-container)). Without them, the worker sends no Slack message. The apply makes the Vertex AI endpoint, the Runpod volume, template and endpoint, the gateway, the CORS proxy, the STT API service and the Slack alerts.
    ```sh
@@ -131,11 +131,11 @@ Use these steps after a code change. Run the commands from the repo root. The sp
      --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.1 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.6.3 --region=$GCP_REGION
    gcloud artifacts docker images list $GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/models --include-tags \
      --filter="package~stt-a-qwen3-asr-diar" --format="table(package,tags)"
    ```
-   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.9` and `stt-a-qwen3-asr-diar-api` with tag `0.6.1`.
+   Expected: `stt-a-qwen3-asr-diar` with tag `0.2.9` and `stt-a-qwen3-asr-diar-api` with tag `0.6.3`.
 2. Undeploy the GPU model. The model upload holds the image tag, so a new image needs a new upload.
    ```sh
    ./scripts/deploy.py undeploy deployments/stt-a-qwen3-asr-diar

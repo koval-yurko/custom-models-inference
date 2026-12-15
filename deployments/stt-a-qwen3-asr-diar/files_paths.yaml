@@ -13,6 +13,7 @@ paths:
   /v1beta/scores: [get]
   # The speaker library (stt_api/speakers.py).
   /v1beta/speakers: [get, post]
+  /v1beta/speakers/known: [post]
   /v1beta/speakers/{id}: [put, delete]
   /v1beta/speakers/{id}/samples: [post]
   /v1beta/speakers/{id}/samples/{sample_id}: [delete]
