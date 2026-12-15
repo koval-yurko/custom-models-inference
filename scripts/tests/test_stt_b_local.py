@@ -1,0 +1,34 @@
+import importlib.util, pathlib, unittest
+
+HERE = pathlib.Path(__file__).resolve().parent.parent
+ROOT = HERE.parent
+spec = importlib.util.spec_from_file_location("stt_b_local", HERE / "stt-b-local.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+class Pure(unittest.TestCase):
+    def test_check_key(self):
+        self.assertIsNotNone(m.check_key(None))
+        self.assertIsNotNone(m.check_key(""))
+        self.assertIsNotNone(m.check_key("k" * 31))
+        self.assertIsNone(m.check_key("k" * 32))
+
+    def test_whisper_revision_from_the_real_dockerfile(self):
+        text = (ROOT / "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/Dockerfile").read_text()
+        self.assertEqual(m.whisper_revision(text), "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
+
+    def test_server_env(self):
+        env = m.server_env({"LOCAL_API_KEY": "k" * 32}, pathlib.Path("/r/.local/stt-b"), 8080)
+        self.assertEqual((env["STT_DEVICE"], env["LIVE_PARTIAL_SECONDS"], env["HOST"], env["PORT"]),
+                         ("mps", "2", "127.0.0.1", "8080"))
+        self.assertEqual(env["WHISPER_DIR"], "/r/.local/stt-b/weights/whisper")
+        self.assertEqual(env["MODEL"], "/r/.local/stt-b/weights/pyannote")
+        self.assertEqual((env["WHISPER_COMPUTE"], env["HF_HUB_OFFLINE"]), ("float16", "1"))
+        self.assertEqual(env["LOCAL_API_KEY"], "k" * 32)
+        paths = env["PYTHONPATH"].split(":")
+        self.assertTrue(paths[0].endswith("services/whisper_engine") and paths[1].endswith("services/speech_engine"))
+
+    def test_pyannote_revision_from_the_real_main_tf(self):
+        text = (ROOT / "deployments/stt-b-whisper-turbo-fastapi/main.tf").read_text()
+        self.assertEqual(m.pyannote_revision(text), "3533c8cf8e369892e6b79ff1bf80f7b0286a54ee")

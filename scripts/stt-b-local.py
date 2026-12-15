@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""STT-B on this Mac (Apple Silicon, MPS): the same engine as the cloud, as a local server on 127.0.0.1.
+Design: docs/research/17-stt-b-local-mac.md, "Install on a Mac".
+
+Run from anywhere (loads the repo .env itself; no direnv needed):
+  ./scripts/stt-b-local.py doctor                # read-only checks, with the fix for each failure
+  ./scripts/stt-b-local.py install               # venv (uv, Python 3.12), requirements-mac.txt, weights; skips what exists
+  ./scripts/stt-b-local.py start [--port 8080]   # the server in the foreground (needs LOCAL_API_KEY, 32+ characters)
+  ./scripts/stt-b-local.py test [--live]         # 2-voice WAV -> /v1/audio/transcriptions; --live: /v1/listen
+Everything goes to .local/stt-b/ (venv/, weights/whisper/, weights/pyannote/, data/). It never prints a .env value.
+"""
+import argparse, json, os, platform, re, shutil, socket, subprocess, sys, urllib.error, urllib.request, uuid
+from collections.abc import Mapping
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LOCAL = ROOT / ".local" / "stt-b"
+STT_B = ROOT / "deployments" / "stt-b-whisper-turbo-fastapi"
+ENGINE = STT_B / "services" / "whisper_engine"
+SPEECH = ROOT / "deployments" / "stt-a-qwen3-asr-diar" / "services" / "speech_engine"
+WHISPER_REPO = "dropbox-dash/faster-whisper-large-v3-turbo"
+PYANNOTE_REPO = "pyannote/speaker-diarization-community-1"
+GCS_PYANNOTE = "stt-a-qwen3-asr-diar/pyannote"
+MIN_KEY = 32
+
+
+def load_env():
+    """Minimal .env reader (same as hcp-sync.py). Values already in the environment win."""
+    f = ROOT / ".env"
+    if not f.exists():
+        return
+    for line in f.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip()
+        if v[:1] in "\"'":
+            v = v[1:].split(v[0])[0]
+        else:
+            v = v.split(" #")[0].strip()
+        os.environ.setdefault(k.strip(), v)
+
+
+def check_key(value):
+    """An error text, or None when the key is good. An empty key would turn the key check of the engine off."""
+    if not value:
+        return "LOCAL_API_KEY is not set. Add it to .env (make one: python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    if len(value) < MIN_KEY:
+        return f"LOCAL_API_KEY is too short: it needs {MIN_KEY} characters or more"
+    return None
+
+
+def whisper_revision(dockerfile_text):
+    """The revision of the faster-whisper snapshot_download in the STT-B Dockerfile (1 place for the pin)."""
+    m = re.search(rf"repo_id='{re.escape(WHISPER_REPO)}', revision='([0-9a-f]+)'", dockerfile_text)
+    if not m:
+        sys.exit(f"no revision for {WHISPER_REPO} in the STT-B Dockerfile")
+    return m.group(1)
+
+
+def pyannote_revision(main_tf_text):
+    """The pinned revision of the Pyannote weights in the STT-B main.tf."""
+    m = re.search(rf'hf_repo = "{re.escape(PYANNOTE_REPO)}".*?revision = "([0-9a-f]+)"', main_tf_text)
+    if not m:
+        sys.exit(f"no revision for {PYANNOTE_REPO} in the STT-B main.tf")
+    return m.group(1)
+
+
+def server_env(environ: Mapping[str, str], root: Path, port: int) -> dict:
+    return {**environ, "STT_DEVICE": "mps", "WHISPER_COMPUTE": "float16", "LIVE_PARTIAL_SECONDS": "2",
+            "HOST": "127.0.0.1", "PORT": str(port), "WHISPER_DIR": str(root / "weights" / "whisper"),
+            "MODEL": str(root / "weights" / "pyannote"), "HF_HUB_OFFLINE": "1",
+            "PYTHONPATH": f"{ENGINE}:{SPEECH}"}
+
+
+def venv_python():
+    return LOCAL / "venv" / "bin" / "python"
+
+
+def run(cmd, **kw):
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    subprocess.run(cmd, check=True, **kw)
+
+
+def port_free(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def pyannote_ready():
+    return (LOCAL / "weights" / "pyannote" / "config.yaml").exists()
+
+
+def hf_access(token):
+    """True when the token may read the gated Pyannote repo (terms accepted)."""
+    req = urllib.request.Request(f"https://huggingface.co/{PYANNOTE_REPO}/resolve/main/config.yaml", method="HEAD",
+                                 headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20):
+            return True
+    except (urllib.error.URLError, TimeoutError):
+        return False
+
+
+def gcloud_env():
+    """The parts of .envrc that gcloud needs (as deploy.py env_like_envrc)."""
+    env = dict(os.environ)
+    if env.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        env.setdefault("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", env["GOOGLE_APPLICATION_CREDENTIALS"])
+        env.setdefault("CLOUDSDK_CONFIG", str(ROOT / ".gcloud"))
+    return env
+
+
+def doctor(args):
+    checks = [
+        ("Apple Silicon (arm64)", platform.machine() == "arm64", "run on a Mac with an M chip"),
+        (f"macOS {platform.mac_ver()[0] or '?'}", bool(platform.mac_ver()[0]), "run on macOS"),
+        ("uv on the PATH", bool(shutil.which("uv")), "brew install uv"),
+        ("ffmpeg on the PATH", bool(shutil.which("ffmpeg")), "brew install ffmpeg"),
+        ("10 GB free disk", shutil.disk_usage(ROOT).free >= 10e9, "free disk space"),
+        (f"port {args.port} free", port_free(args.port), f"stop the process on port {args.port} (lsof -i :{args.port})"),
+        ("LOCAL_API_KEY set, 32+ characters", check_key(os.environ.get("LOCAL_API_KEY")) is None,
+         check_key(os.environ.get("LOCAL_API_KEY")) or ""),
+    ]
+    # The Hugging Face token matters only when install must get Pyannote from Hugging Face.
+    if not pyannote_ready() and not os.environ.get("GCP_PROJECT_ID"):
+        token = os.environ.get("HF_TOKEN")
+        checks.append((f"HF_TOKEN accepted for {PYANNOTE_REPO}", bool(token) and hf_access(token),
+                       f"set HF_TOKEN in .env and accept the terms on https://huggingface.co/{PYANNOTE_REPO}"))
+    for name, ok, fix in checks:
+        print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f"\n     fix: {fix}"))
+    return 0 if all(ok for _, ok, _ in checks) else 1
+
+
+def install(args):
+    py = venv_python()
+    if not py.exists():
+        run(["uv", "venv", "--python", "3.12", str(LOCAL / "venv")])
+    run(["uv", "pip", "install", "--python", str(py), "-r", str(ENGINE / "requirements-mac.txt")])
+    whisper = LOCAL / "weights" / "whisper"
+    if (whisper / "model.bin").exists():
+        print(f"skip {whisper}: model.bin exists")
+    else:
+        rev = whisper_revision((ENGINE / "Dockerfile").read_text())
+        run([str(py), "-c", "import sys; from huggingface_hub import snapshot_download; "
+             "snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])",
+             WHISPER_REPO, rev, str(whisper)])
+    pyannote = LOCAL / "weights" / "pyannote"
+    if pyannote_ready():
+        print(f"skip {pyannote}: config.yaml exists")
+    elif os.environ.get("GCP_PROJECT_ID"):
+        src = f"gs://{os.environ['GCP_PROJECT_ID']}-models/{GCS_PYANNOTE}"
+        env = gcloud_env()
+        objects = subprocess.run(["gcloud", "storage", "ls", "-r", f"{src}/**"], env=env, text=True, check=True,
+                                 capture_output=True).stdout.split()
+        for uri in objects:
+            dest = pyannote / uri[len(src) + 1:]
+            if uri.endswith("/") or dest.exists():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            run(["gcloud", "storage", "cp", uri, str(dest)], env=env)
+    else:
+        if not os.environ.get("HF_TOKEN"):
+            sys.exit("set GCP_PROJECT_ID (weights bucket) or HF_TOKEN (Hugging Face) in .env for the Pyannote weights")
+        rev = pyannote_revision((STT_B / "main.tf").read_text())
+        run([str(py), "-c", "import sys; from huggingface_hub import snapshot_download; "
+             "snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])",
+             PYANNOTE_REPO, rev, str(pyannote)])  # huggingface_hub reads HF_TOKEN from the environment
+    print("install done. Next: ./scripts/stt-b-local.py start")
+    return 0
+
+
+def start(args):
+    err = check_key(os.environ.get("LOCAL_API_KEY"))
+    if err:
+        print(err, file=sys.stderr)
+        return 2
+    py = venv_python()
+    if not py.exists():
+        sys.exit("no venv: run ./scripts/stt-b-local.py install first")
+    # execve: the server takes over this process, so launchd (Task 4) supervises the server itself.
+    os.execve(py, [str(py), "-m", "whisper_engine.main"], server_env(os.environ, LOCAL, args.port))
+
+
+def two_voice_wav():
+    wav = LOCAL / "data" / "two-voices.wav"
+    if wav.exists():
+        return wav
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    a, b = wav.with_name("a.aiff"), wav.with_name("b.aiff")
+    run(["say", "-v", "Samantha", "-o", str(a), "Good morning. Thank you for joining the weekly status call. "
+         "Can you tell me how the migration went?"])
+    run(["say", "-v", "Daniel", "-o", str(b), "Sure. The migration finished on Tuesday. "
+         "We moved all forty services and found only two small issues."])
+    run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(a), "-i", str(b), "-filter_complex",
+         "[0]apad=pad_dur=1[a];[a][1]concat=n=2:v=0:a=1", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)])
+    a.unlink()
+    b.unlink()
+    return wav
+
+
+def multipart(fields, file_name, data):
+    boundary = uuid.uuid4().hex
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields]
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{file_name}"\r\n'
+                 f"Content-Type: audio/wav\r\n\r\n".encode() + data + b"\r\n")
+    return b"".join(parts) + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+def test(args):
+    key = os.environ.get("LOCAL_API_KEY")
+    err = check_key(key)
+    if err:
+        print(err, file=sys.stderr)
+        return 2
+    wav = two_voice_wav()
+    if args.live:
+        env = {**os.environ, "GATEWAY_API_KEY": key}  # the child only; listen_client sends it as x-api-key
+        return subprocess.run([str(venv_python()), str(STT_B / "spike" / "listen_client.py"), "--url",
+                               f"ws://127.0.0.1:{args.port}/v1/listen", "--wav", str(wav), "--gate", "3"],
+                              env=env).returncode
+    body, ctype = multipart([("response_format", "verbose_json"), ("timestamp_granularities[]", "word"),
+                             ("diarize", "true")], wav.name, wav.read_bytes())
+    req = urllib.request.Request(f"http://127.0.0.1:{args.port}/v1/audio/transcriptions", data=body,
+                                 headers={"Content-Type": ctype, "x-api-key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            answer = json.load(r)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
+    except urllib.error.URLError as e:
+        sys.exit(f"no server on port {args.port} ({e.reason}): run ./scripts/stt-b-local.py start")
+    for s in answer.get("segments", []):
+        print(f"[{s['start']:6.2f}-{s['end']:6.2f}] {s.get('speaker', '?')}: {s['text'].strip()}")
+    speakers = {s.get("speaker") for s in answer.get("segments", [])} - {None}
+    print(f"{len(answer.get('words', []))} words, {len(speakers)} speakers, language {answer.get('language')}")
+    return 0 if answer.get("words") else 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="command", required=True)
+    for name, fn, helptext in [("doctor", doctor, "read-only checks"), ("install", install, "venv and weights"),
+                               ("start", start, "run the server in the foreground"),
+                               ("test", test, "file test; --live: /v1/listen")]:
+        c = sub.add_parser(name, help=helptext)
+        c.set_defaults(fn=fn)
+        if name != "install":
+            c.add_argument("--port", type=int, default=8080)
+        if name == "test":
+            c.add_argument("--live", action="store_true")
+    args = p.parse_args()
+    load_env()
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
