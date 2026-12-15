@@ -26,6 +26,7 @@ MIN_TURN = 0.2
 MAX_TURN = 180.0  # aligner limit of qwen-asr (MAX_FORCE_ALIGN_INPUT_SECONDS)
 MODEL = "qwen3-asr-diar"
 MAX_KNOWN, MAX_SAMPLES = 100, 10  # speakers per request, samples per speaker (the STT API service has the same limits)
+LABEL_RE = re.compile(r"^spk_[1-9][0-9]{0,3}$")
 ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 GCS_HOST = "storage.googleapis.com"  # signed URLs of the STT API service (no GCP credentials on Runpod)
 
@@ -58,6 +59,7 @@ class Sample:
 class KnownSpeaker:
     id: str
     samples: list[Sample]
+    label: str | None = None  # its label in the last chunk (speaker_vectors); None: known:<id>
 
 
 @dataclass
@@ -70,6 +72,12 @@ class Job:
     known: list[KnownSpeaker] = field(default_factory=list)
     num_speakers: int | None = None
     vad: bool = False  # STT-B: faster-whisper vad_filter. STT-A ignores it.
+    vectors: bool = False  # the answer gets speakers[] with voice vectors, for the next chunk of the same recording
+
+    @property
+    def names(self) -> dict[str, str]:
+        """Turn speaker of each known speaker (known:<id>) -> its label in the answer."""
+        return {f"known:{k.id}": k.label or f"known:{k.id}" for k in self.known}
 
 
 @dataclass
@@ -137,7 +145,8 @@ def _audio(item: dict, audio_bucket: str, max_bytes: int) -> tuple[bytes | None,
 
 
 def _known(items, audio_bucket: str, embedding_model, own_model: str) -> list[KnownSpeaker]:
-    """known_speakers: [{"id", "samples": [{"id", "uri"} | {"id", "embedding"}]}] (an extension of the contract)."""
+    """known_speakers: [{"id", "label"?, "samples": [{"id", "uri"} | {"id", "embedding"}]}] (an extension of the
+    contract). With a label (the speakers list of the last chunk), samples can be empty: the label stays taken."""
     if items is None:
         return []
     if not isinstance(items, list) or len(items) > MAX_KNOWN:
@@ -150,8 +159,11 @@ def _known(items, audio_bucket: str, embedding_model, own_model: str) -> list[Kn
     for k in items:
         samples = k.get("samples") if isinstance(k, dict) else None
         if not isinstance(k, dict) or not ID_RE.match(str(k.get("id"))) or not isinstance(samples, list) \
-                or not 1 <= len(samples) <= MAX_SAMPLES:
+                or not (0 if k.get("label") else 1) <= len(samples) <= MAX_SAMPLES:
             raise BadRequest(f"each known speaker needs a uuid id and 1 to {MAX_SAMPLES} samples")
+        label = k.get("label")
+        if label is not None and label != f"known:{k['id']}" and not LABEL_RE.match(str(label)):
+            raise BadRequest("the label of a known speaker must be spk_<n> or known:<its id>")
         got = []
         for x in samples:
             if not isinstance(x, dict) or not ID_RE.match(str(x.get("id"))):
@@ -161,7 +173,10 @@ def _known(items, audio_bucket: str, embedding_model, own_model: str) -> list[Kn
             else:
                 _, uri = _audio({"uri": x.get("uri")}, audio_bucket, 0)
                 got.append(Sample(x["id"], uri, None))
-        out.append(KnownSpeaker(k["id"], got))
+        out.append(KnownSpeaker(k["id"], got, label))
+    labels = [k.label for k in out if k.label]
+    if len(set(labels)) != len(labels):
+        raise BadRequest("2 known speakers have the same label")
     return out
 
 
@@ -199,10 +214,15 @@ def parse_request(body: dict, audio_bucket: str, max_bytes: int = 20_000_000, ow
     vad = tc.get("vad", False)
     if not isinstance(vad, bool):
         raise BadRequest("vad must be true or false")
+    vectors = tc.get("speaker_vectors", False)
+    if not isinstance(vectors, bool):
+        raise BadRequest("speaker_vectors must be true or false")
+    if vectors and mode.get("diarization_mode") != "speaker":
+        raise BadRequest("speaker_vectors needs diarization_mode speaker")
     return Job(data=data, uri=uri, language=_language(tc.get("language_codes"), languages),
                diarize=mode.get("diarization_mode") == "speaker", words="word" in grans,
                known=_known(tc.get("known_speakers"), audio_bucket, tc.get("embedding_model"), own_model),
-               num_speakers=n, vad=vad)
+               num_speakers=n, vad=vad, vectors=vectors)
 
 
 def predict_to_interactions(body) -> dict:
@@ -274,14 +294,16 @@ def estimate_words(text: str, start: float, end: float) -> list[Word]:
     return words
 
 
-def label_speakers(turns: list[Turn]) -> dict[str, str]:
-    """Pyannote labels -> spk_<n> in order of the first turn. A known speaker (known:<id>) keeps its label."""
+def label_speakers(turns: list[Turn], names: dict[str, str] | None = None) -> dict[str, str]:
+    """Pyannote labels -> spk_<n> in order of the first turn. A known speaker (known:<id>) keeps its label: its name in
+    names (Job.names), else known:<id>. New numbers start after the highest spk_<n> of names."""
+    names = names or {}
     labels: dict[str, str] = {}
-    n = 0
+    n = max((int(v[4:]) for v in names.values() if v.startswith("spk_")), default=0)
     for t in sorted(turns, key=lambda t: t.start):
         if t.speaker is not None and t.speaker not in labels:
             if t.speaker.startswith("known:"):
-                labels[t.speaker] = t.speaker
+                labels[t.speaker] = names.get(t.speaker, t.speaker)
             else:
                 n += 1
                 labels[t.speaker] = f"spk_{n}"

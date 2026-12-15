@@ -8,6 +8,8 @@
 # cold start. So a non-google target that sends no answer headers in COLD_WAIT seconds also gets 429 (wait_answer).
 # Modal stops a web request after 150 s with a 303 to a result URL (a cold start takes about 160 s): the proxy follows
 # it with a GET (redirect), and the time of all hops counts against COLD_WAIT.
+# POST_WAIT (optional, seconds) replaces COLD_WAIT for a POST: a long job (STT-B, 2 hours of audio) sends its headers only
+# at the end. A 429 after COLD_WAIT would make the client start the same job again.
 # WAKE (optional): the health route of the model. A GET on it is a wake-up call of the UI. Vertex AI routes no GET, but
 # any POST at 0 replicas starts the scale-up (it answers 429 at once), so for a google target the proxy sends POST {}
 # instead and answers 429 (starting) or 200 (a replica answered). Tested 2026-12-01: target_replicas went 0 -> 1.
@@ -33,7 +35,8 @@ CORS = {
 META = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 _tok = {"value": "", "exp": 0.0}
 KEYS = {"runpod": "RUNPOD_API_KEY", "modal": "MODAL_API_KEY"}  # auth -> env var (a Secret Manager secret)
-MAX_HOPS = 10  # Modal allows 20 redirects; 10 x 150 s is far above COLD_WAIT
+MAX_HOPS = 12  # Modal allows 20 redirects; 12 x 150 s = 1800 s, the longest POST_WAIT
+POST_WAIT = int(os.environ.get("POST_WAIT", "0"))  # 0: COLD_WAIT
 WAKE = os.environ.get("WAKE", "")  # the health route of the model, or "" (no wake route)
 API_KEY = os.environ.get("API_KEY", "")  # the gateway API key; missing: only TRUSTED_CALLERS get in (fail closed)
 TRUSTED = {e for e in os.environ.get("TRUSTED_CALLERS", "").split(",") if e}  # SA emails that need no key
@@ -290,7 +293,8 @@ class H(BaseHTTPRequestHandler):
             u = urlsplit(url)
             headers = upstream_headers(method, auth_header(t["auth"], os.environ, token), self.headers.get("Content-Type"))
             cold = t["auth"] != "google"
-            conn = http.client.HTTPSConnection(u.netloc, timeout=COLD_WAIT if cold else TIMEOUT)
+            wait = POST_WAIT if method == "POST" and POST_WAIT else COLD_WAIT
+            conn = http.client.HTTPSConnection(u.netloc, timeout=wait if cold else TIMEOUT)
             start = time.time()
             try:
                 conn.request(method, path_of(u), body, headers)
@@ -301,9 +305,9 @@ class H(BaseHTTPRequestHandler):
                         break
                     r.read()
                     conn.close()
-                    left = COLD_WAIT - (time.time() - start)
+                    left = wait - (time.time() - start)
                     if left <= 0:
-                        raise TimeoutError("no answer in COLD_WAIT")
+                        raise TimeoutError(f"no answer in {wait} s")
                     u = urlsplit(url)
                     conn = http.client.HTTPSConnection(u.netloc, timeout=left)
                     conn.request("GET", path_of(u), None, {"Authorization": headers["Authorization"]})
@@ -312,8 +316,8 @@ class H(BaseHTTPRequestHandler):
                 if not cold:
                     raise
                 conn.close()
-                code, msg = wait_answer(pid, _ok.get(pid, 0.0), time.time(), COLD_WAIT, WARM_SECONDS)
-                print(f"{pid} wait: {code} after {COLD_WAIT} s", file=sys.stderr)
+                code, msg = wait_answer(pid, _ok.get(pid, 0.0), time.time(), wait, WARM_SECONDS)
+                print(f"{pid} wait: {code} after {wait} s", file=sys.stderr)
                 return self.reply(code, {"Content-Type": "application/json", **({"Retry-After": "30"} if code == 429 else {})},
                                   [json.dumps({"error": msg}).encode()])
             if cold and getattr(conn, "sock", None):  # the answer started: the body may take up to TIMEOUT

@@ -145,6 +145,33 @@ class LogicTest(unittest.TestCase):
         turns = [Turn(0, 1, "known:x"), Turn(1, 2, "A"), Turn(2, 3, "B")]
         self.assertEqual(label_speakers(turns), {"known:x": "known:x", "A": "spk_1", "B": "spk_2"})
 
+    def test_carried_labels_stay_and_new_ones_continue(self):
+        turns = [Turn(0, 1, "A"), Turn(1, 2, "known:x"), Turn(2, 3, "B")]
+        names = {"known:x": "spk_2", "known:y": "spk_3", "known:z": "known:z"}  # y and z are silent in this chunk
+        self.assertEqual(label_speakers(turns, names), {"A": "spk_4", "known:x": "spk_2", "B": "spk_5"})
+
+    def test_speaker_vectors_request(self):
+        ids = ["0b8e3f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "1c9f4a7b-2d3e-4f60-9bac-1d2e3f4a5b6c"]
+
+        def tc(**kw):
+            return {"input": [{"type": "audio", "data": "eA=="}], "generation_config": {"transcription_config": {
+                "mode": {"type": "verbatim", "diarization_mode": "speaker"}, **kw}}}
+
+        j = parse_request(tc(speaker_vectors=True, known_speakers=[
+            {"id": ids[0], "label": "spk_1", "samples": []},
+            {"id": ids[1], "label": f"known:{ids[1]}", "samples": []}]), "B")
+        self.assertTrue(j.vectors)
+        self.assertEqual(j.names, {f"known:{ids[0]}": "spk_1", f"known:{ids[1]}": f"known:{ids[1]}"})
+        self.assertFalse(parse_request(tc(), "B").vectors)
+        same = [{"id": i, "label": "spk_1", "samples": []} for i in ids]
+        bad = [{"speaker_vectors": "yes"}, {"speaker_vectors": True, "mode": "verbatim"}, {"known_speakers": same},
+               {"known_speakers": [{"id": ids[0], "label": "Bob", "samples": []}]},
+               {"known_speakers": [{"id": ids[0], "label": f"known:{ids[1]}", "samples": []}]},
+               {"known_speakers": [{"id": ids[0], "label": 1, "samples": []}]}]
+        for kw in bad:
+            with self.subTest(kw=kw), self.assertRaises(BadRequest):
+                parse_request(tc(**kw), "B")
+
     def test_known_speakers_request(self):
         sid, smp = "0b8e3f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "1c9f4a7b-2d3e-4f60-9bac-1d2e3f4a5b6c"
         url = "https://storage.googleapis.com/B/speakers/s.wav?X-Goog-Signature=1"

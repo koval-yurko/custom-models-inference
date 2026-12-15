@@ -41,7 +41,7 @@ paths:
             audio/flac: { schema: { type: string, format: binary } }
             audio/opus: { schema: { type: string, format: binary } }
             audio/pcm:
-              schema: { type: string, format: binary, description: Raw 16-bit mono PCM at 24 kHz, without a header. }
+              schema: { type: string, format: binary, description: "Raw 16-bit mono PCM at 24 kHz, without a header." }
         "400":
           description: The body is not valid, for example an unknown voice or a missing `ref_audio`.
         "401": { $ref: "#/components/responses/Unauthorized" }

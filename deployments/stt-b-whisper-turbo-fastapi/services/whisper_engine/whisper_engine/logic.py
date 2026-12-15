@@ -9,6 +9,7 @@ from __future__ import annotations
 from speech_engine.logic import Turn, Word
 
 MODEL = "whisper-turbo-diar"
+MAX_SECONDS = 7200  # 2 hours of audio per request. The proxy and gateway times in main.tf must fit it.
 
 # The language codes of Whisper large-v3 (faster_whisper.tokenizer._LANGUAGE_CODES).
 WHISPER_LANGS = frozenset(

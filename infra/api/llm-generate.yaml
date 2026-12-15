@@ -82,4 +82,4 @@ components:
           schema:
             type: object
             properties:
-              detail: { description: A text, or a list of field errors (422). }
+              detail: { description: "A text, or a list of field errors (422)." }

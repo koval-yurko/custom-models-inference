@@ -53,6 +53,17 @@ variable "timeout" {
   default     = "300s"
 }
 
+variable "post_wait" {
+  description = "Seconds that the proxy waits for the answer headers of a POST to Modal or Runpod. null: 280 s (COLD_WAIT). Set it for long jobs (STT-B), below the gateway deadline of the platform. At most 1800 (the redirect limit for Modal)."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.post_wait == null ? true : var.post_wait > 0 && var.post_wait <= 1800
+    error_message = "post_wait must be 1 to 1800 seconds."
+  }
+}
+
 variable "gateway_service_account_email" {
   description = "Service account of the API Gateway. It gets roles/run.invoker on the proxy. Only this one can call it."
   type        = string

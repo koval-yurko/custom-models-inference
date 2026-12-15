@@ -1,4 +1,5 @@
 import base64
+import json
 import time
 import unittest
 from unittest import mock
@@ -8,15 +9,17 @@ from fastapi.testclient import TestClient
 
 from speech_engine import main as app_main
 from speech_engine import speakers
-from speech_engine.logic import BadRequest, Job, KnownSpeaker, Sample
+from speech_engine.logic import BadRequest, Job, KnownSpeaker, Sample, parse_request
 from whisper_engine import pipeline
-from whisper_engine.logic import WHISPER_LANGS
+from whisper_engine.logic import MAX_SECONDS, WHISPER_LANGS
 
 SR = 16000
 B64 = base64.b64encode(b"audio").decode()
 
 
 class FakeModels:
+    vectors = {"A": np.array([1.0, 0, 0]), "B": np.array([0, 1.0, 0])}  # cluster -> voice
+
     def __init__(self, seconds=10.0):
         self.seconds, self.asr_calls, self.diarize_calls = seconds, [], 0
         self.gpu = "L4"
@@ -28,10 +31,10 @@ class FakeModels:
     def diarize(self, audio, sr, num_speakers=None):
         self.diarize_calls += 1
         self.num_speakers = num_speakers
-        return [(0.0, 4.0, "A"), (5.0, 9.0, "B")], {"A": np.array([1.0, 0, 0]), "B": np.array([0, 1.0, 0])}
+        return [(0.0, 4.0, "A"), (5.0, 9.0, "B")], self.vectors
 
     def embed(self, clips, sr):  # the 2 turns, each as its cluster
-        return [np.array([1.0, 0, 0]), np.array([0, 1.0, 0])][:len(clips)]
+        return list(self.vectors.values())[:len(clips)]
 
     def read_audio(self, uri):
         return b"audio"
@@ -74,7 +77,47 @@ class PipelineTest(unittest.TestCase):
                          {"A": f"known:{SPK1}", "B": "spk_1"})
 
     def test_no_known_speakers_no_match_block(self):
-        self.assertNotIn("speaker_match", self.run_job(FakeModels(), job()))
+        r = self.run_job(FakeModels(), job())
+        self.assertNotIn("speaker_match", r)
+        self.assertNotIn("speakers", r)  # voice vectors only on request
+
+    def chunk(self, m, carried=()):
+        """1 chunk as a client sends it: the speakers list of the last answer goes back as known_speakers."""
+        body = {"input": [{"data": B64}], "generation_config": {"transcription_config": {
+            "mode": {"diarization_mode": "speaker", "timestamp_granularities": ["word"]}, "speaker_vectors": True,
+            "known_speakers": list(carried), "embedding_model": "m"}}}
+        r = self.run_job(m, parse_request(json.loads(json.dumps(body)), "B", own_model="m"))
+        return r, [a["speaker"] for a in r["steps"][0]["content"][0].get("annotations", [])]
+
+    def test_chunks_keep_the_speaker_labels(self):
+        m = FakeModels()
+        r1, spk = self.chunk(m)
+        self.assertEqual(spk, ["spk_1", "spk_1", "spk_2"])
+        self.assertEqual([s["label"] for s in r1["speakers"]], ["spk_1", "spk_2"])
+        # Chunk 2: Pyannote names its clusters again. A is the voice of spk_2, B is a new voice, spk_1 is silent.
+        m.vectors = {"A": np.array([0.1, 1.0, 0]), "B": np.array([0, 0, 1.0])}
+        r2, spk = self.chunk(m, r1["speakers"])
+        self.assertEqual(spk, ["spk_2", "spk_2", "spk_3"])
+        self.assertEqual({x["cluster"]: x["label"] for x in r2["speaker_match"]["clusters"]}, {"A": "spk_2", "B": "spk_3"})
+        self.assertEqual([(s["label"], len(s["samples"])) for s in r2["speakers"]], [("spk_1", 1), ("spk_2", 2), ("spk_3", 1)])
+        self.assertEqual([s["id"] for s in r2["speakers"][:2]], [s["id"] for s in r1["speakers"]])
+        # Chunk 3: spk_1 comes back after a chunk of silence.
+        m.vectors = {"A": np.array([0, 0.1, 1.0]), "B": np.array([1.0, 0, 0.1])}
+        self.assertEqual(self.chunk(m, r2["speakers"])[1], ["spk_3", "spk_3", "spk_1"])
+
+    def test_speaker_without_a_vector_keeps_its_number(self):
+        m = FakeModels()
+        m.vectors = {"A": np.array([1.0, 0, 0]), "B": np.zeros(3)}  # Pyannote pads a missing centroid with zeros
+        r1, _ = self.chunk(m)
+        self.assertEqual([(s["label"], len(s["samples"])) for s in r1["speakers"]], [("spk_1", 1), ("spk_2", 0)])
+        m.vectors = {"A": np.array([1.0, 0, 0]), "B": np.array([0, 1.0, 0])}
+        self.assertEqual(self.chunk(m, r1["speakers"])[1], ["spk_1", "spk_1", "spk_3"])
+
+    def test_samples_stop_at_the_request_limit(self):
+        m, carried = FakeModels(), []
+        for _ in range(12):
+            carried = self.chunk(m, carried)[0]["speakers"]
+        self.assertEqual([len(s["samples"]) for s in carried], [10, 10])
 
     def test_no_diarization_skips_pyannote(self):
         m = FakeModels()
@@ -89,8 +132,14 @@ class PipelineTest(unittest.TestCase):
         m.read_audio.assert_called_once_with("gs://B/a")
 
     def test_duration_limit(self):
+        self.assertEqual(self.run_job(FakeModels(seconds=7200), job())["audio_seconds"], 7200.0)
         with self.assertRaises(BadRequest):
-            self.run_job(FakeModels(seconds=1801), job())
+            self.run_job(FakeModels(seconds=7201), job())
+
+    def test_decode_reads_past_the_limit(self):  # else ffmpeg cuts a long file and the limit never sees it
+        with mock.patch.object(pipeline, "decode", return_value=(np.zeros(SR, np.float32), SR)) as d:
+            pipeline.transcribe(FakeModels(), job())
+        self.assertGreater(d.call_args.args[1], MAX_SECONDS)
 
 
 class AppTest(unittest.TestCase):

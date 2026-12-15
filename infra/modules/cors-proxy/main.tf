@@ -11,7 +11,8 @@ locals {
     TIMEOUT = trimsuffix(var.timeout, "s")
     # The extra invokers call the proxy directly, without the API key (IAM allows only them and the gateway SA).
     TRUSTED_CALLERS = join(",", var.extra_invokers)
-  }, var.wake_path != "" ? { WAKE = var.wake_path } : {}) # cors_proxy.py turns a GET on WAKE into POST {} for Vertex AI
+    }, var.wake_path != "" ? { WAKE = var.wake_path } : {}, # cors_proxy.py turns a GET on WAKE into POST {} for Vertex AI
+  var.post_wait != null ? { POST_WAIT = tostring(var.post_wait) } : {})
 }
 
 module "service" {

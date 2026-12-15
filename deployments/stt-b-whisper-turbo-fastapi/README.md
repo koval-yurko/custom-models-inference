@@ -35,7 +35,7 @@ Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with 
 | `WebSocket /v1/listen` | Query `language` (a Whisper code or `multi`, the default), `interim_results`, `encoding=linear16`, `sample_rate=16000`, `channels=1`. Binary frames: 16-bit PCM. Text frames: `Finalize`, `CloseStream`, `KeepAlive` | `Status ready`, Deepgram-shaped `Results` (partials and finals with word times), `Metadata`, `Reconnect` at 3,540 s. Close codes: 4400 bad parameters, 1013 models loading, 1000 after `CloseStream`. URL: `wss://<gateway host>/v1/listen` or `/modal/v1/listen`, with the API key as `x-api-key`, `Authorization: Bearer` or `Authorization: Token`. The CORS proxy checks the key and adds the Modal token. The gateway closes a connection at 3,600 s. Swagger UI shows it (contract `infra/api/live-listen.yaml`). Live first: a file job waits while a live decode runs. Design: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md) |
 | `POST /predict` | `{"instances": [{"audio_uri": "gs://<project_id>-stt-audio/...", "language"?: "en"}], "parameters": {"diarization"?: true, "vad"?: false, "word_timestamps"?: true}}` | `{"predictions": [<the /v1beta/interactions answer>]}` |
 
-Limits: 1 instance per request, 30 minutes of audio, 8 speakers. `audio_uri` and `file_uri` must be in the bucket `<project_id>-stt-audio` (`gs://` or a signed `https://storage.googleapis.com/` URL). A `gs://` path works only on Vertex AI: Modal and Runpod have no GCP credentials, so they need a signed URL.
+Limits: 1 instance per request, 2 hours of audio per request (30 minutes before image `0.2.5`; longer: [Long recordings in chunks](#long-recordings-in-chunks)), 8 speakers. `audio_uri` and `file_uri` must be in the bucket `<project_id>-stt-audio` (`gs://` or a signed `https://storage.googleapis.com/` URL). A `gs://` path works only on Vertex AI: Modal and Runpod have no GCP credentials, so they need a signed URL.
 
 Vertex AI routes: the model uses `invokeRoutePrefix = "/*"`, so the gateway path `/vertex/predict` calls `<endpoint>/invoke/predict`. A native `:predict` call is not possible together with the invoke routes. Vertex AI rejected a model upload with both fields on 2026-11-30: "Only one of predict route and invoke route prefix can be used right now. This limitation will be lifted at GA of the invoke method."
 
@@ -53,7 +53,7 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ```sh
    gcloud builds submit deployments \
      --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.4 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.5 --region=$GCP_REGION
    ```
    The build fails early when CTranslate2 cannot find a CUDA or cuDNN library (Dockerfile, `ldd` check).
 3. Check, then apply.
@@ -123,6 +123,68 @@ GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/st
 ```
 
 Expected: `Status ready`, then finals with word times in the report. No key or a wrong key gives HTTP `401` and starts no GPU.
+
+## Time limits for long audio
+
+The answer comes only at the end of the work. 2 hours of audio need about 7 minutes of GPU time (estimate from the RTF of 17, measured on 16.5 minutes; 2 hours are not measured yet). A cold start adds about 3.5 minutes. Set the client timeout to 1800 s.
+
+| Limit | Value | Where |
+|---|---|---|
+| Audio | 7200 s | `MAX_SECONDS` in `whisper_engine/logic.py` |
+| Gateway, GPU routes (Modal) | 1800 s | `deadline` in `main.tf` |
+| CORS proxy, wait for the answer of a `POST` | 1780 s | `post_wait` in `main.tf` |
+| Files flow (`/v1beta/files/{id}/transcribe`) | 900 s | `main.tf`, and the STT API service of STT-A |
+
+- 1 file job runs at a time. A second job waits for the first one, and this wait counts in the limits. A signed URL lasts 900 s, so it can expire during that wait.
+- Vertex AI and Runpod still stop a request at 300 s on the gateway. Before you serve there again, use shorter audio.
+- The files page of the STT-A gateway still stops at 300 s. Use the STT-B tab for long files.
+
+## Long recordings in chunks
+
+1 request takes 2 hours of audio at most (`MAX_SECONDS`). With 1 request, Pyannote hears all voices together, so the labels are best. For a longer recording, or when a chunk must be small, send chunks in order. `speaker_vectors: true` adds `speakers` to the answer: a label, an ID and voice vectors for each speaker. Send this list back unchanged as `known_speakers` with the next chunk. Then `spk_1` is the same person in all chunks. Design: [`docs/specs/2026-12-14-stt-speaker-chunks-design.md`](../../docs/specs/2026-12-14-stt-speaker-chunks-design.md). It needs image `0.2.5` or later.
+
+Warning: a voice vector is biometric data. Store it and delete it with the same care as the audio.
+
+This example makes chunks of 30 minutes (Opus, 48 kbit/s, 10 to 15 MB; the limit for inline audio is 20 MB, so a longer chunk needs a signed URL, see "Test"), sends them, and prints 1 line per speaker turn with the time in the full recording. `GW` and `KEY` are the values from "Test". A recording of 3 hours needs about 11 minutes of GPU time (estimate from "Measurements").
+
+```sh
+rm -rf /tmp/chunks && mkdir -p /tmp/chunks
+ffmpeg -loglevel error -i /tmp/meeting.m4a -vn -ac 1 -ar 16000 -c:a libopus -b:a 48k -f segment -segment_time 1795 /tmp/chunks/%03d.ogg
+GW=$GW KEY=$KEY python3 - <<'PY'
+import base64, glob, json, os, time, urllib.error, urllib.request
+
+def post(body):
+    while True:
+        req = urllib.request.Request(os.environ["GW"] + "/modal/v1beta/interactions", json.dumps(body).encode(),
+                                     {"x-api-key": os.environ["KEY"], "Content-Type": "application/json"})
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=1800))
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503):  # 429 and 503: the model starts
+                raise SystemExit(f"HTTP {e.code}: {e.read().decode()}")
+            time.sleep(30)
+
+start, last, carry = 0.0, None, {}
+for path in sorted(glob.glob("/tmp/chunks/*.ogg")):
+    config = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]},
+              "speaker_vectors": True, **carry}
+    answer = post({"input": [{"type": "audio", "data": base64.b64encode(open(path, "rb").read()).decode()}],
+                   "generation_config": {"transcription_config": config}})
+    for w in answer["steps"][0]["content"][0].get("annotations", []):
+        if w["speaker"] != last:
+            last = w["speaker"]
+            print(f"\n[{start + float(w['start_offset'][:-1]):.1f}s] {last}:", end="")
+        print(" " + w["text"], end="")
+    carry = {"known_speakers": answer["speakers"], "embedding_model": answer["setup"]["diarization"]}
+    start += answer["audio_seconds"]
+print()
+PY
+```
+
+- Do not send the chunks at the same time: each chunk needs the `speakers` of the chunk before it.
+- `speaker_match.clusters` has the similarity of each match. A match needs 0.5 or more. Look there when a person gets a new label.
+- A person who talks for only a few seconds can get a wrong label or a new label in the next chunk.
+- A cut can split a word. For the best text, cut at a silence.
 
 ## Live mode spike (gates 3 to 7)
 

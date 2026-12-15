@@ -15,7 +15,7 @@ import numpy as np
 from speech_engine import speakers
 from speech_engine.logic import Job, Turn, build_response, check_duration, label_speakers
 from speech_engine.pipeline import _identify, decode
-from whisper_engine.logic import MODEL, AsrWord, join
+from whisper_engine.logic import MAX_SECONDS, MODEL, AsrWord, join
 
 
 class Models(Protocol):
@@ -35,9 +35,9 @@ def transcribe(m: Models, job: Job) -> dict:
         timings[step] = round(now - t, 3)
         t = now
 
-    audio, sr = decode(job.data if job.data is not None else m.read_audio(job.uri))
+    audio, sr = decode(job.data if job.data is not None else m.read_audio(job.uri), MAX_SECONDS + 1)
     total = len(audio) / sr
-    check_duration(total)
+    check_duration(total, MAX_SECONDS)
     lap("decode")
     words, language = m.asr(audio, sr, job.language, job.vad)
     lap("asr")
@@ -49,13 +49,15 @@ def transcribe(m: Models, job: Job) -> dict:
         segments = [(t.start, t.end, t.speaker) for t in seg_turns]
     lap("diarize")
     turns, texts, per_turn = join(words, segments)
-    labels = label_speakers(turns)
+    labels = label_speakers(turns, job.names)
     answer = build_response(turns, texts, per_turn, labels, job)
     lap("join")
     # timings: seconds per step, so the real-time factor is audio_seconds / sum(timings).
     out = {**answer, "model": MODEL, "language": language, "audio_seconds": round(total, 3), "timings": timings}
     if match is not None:  # as STT-A: the cluster rows get the labels of the answer
         for row in match["clusters"]:
-            row["label"] = speakers.KNOWN + row["speaker"] if row["speaker"] else labels.get(row["cluster"])
+            row["label"] = job.names[speakers.KNOWN + row["speaker"]] if row["speaker"] else labels.get(row["cluster"])
         out["speaker_match"] = match
+    if job.vectors:
+        out["speakers"] = speakers.carry(job, clusters, match, labels)
     return out

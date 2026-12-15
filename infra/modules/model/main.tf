@@ -63,6 +63,7 @@ module "cors_proxy" {
   )
   # A WebSocket stays open up to 1 hour (the gateway cuts it at 3,600 s).
   timeout                       = "${max(concat([for t in values(local.targets) : t.deadline], length(var.websocket_routes) > 0 ? [3600] : [])...)}s"
+  post_wait                     = var.post_wait
   gateway_service_account_email = module.gateway.service_account_email
   extra_invokers                = var.proxy_invokers
   wake_path                     = var.wake ? var.spec.health_route : ""

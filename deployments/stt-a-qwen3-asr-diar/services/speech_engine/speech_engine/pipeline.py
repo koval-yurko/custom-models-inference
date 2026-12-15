@@ -96,7 +96,8 @@ def _identify(m: Models, job: Job, audio: np.ndarray, sr: int, turns: list[Turn]
               clusters: dict[str, np.ndarray]) -> dict:
     """Rename and move turns in place. -> speaker_match (for the answer: no audio, only ids and numbers)."""
     known, new, failed = _sample_vectors(m, job, sr)
-    mapping, info = speakers.assign(clusters, known)
+    # Labels: speakers of the last chunk. 2 of them near 1 voice are 1 person split in 2, so take the best, not none.
+    mapping, info = speakers.assign(clusters, known, 0 if any(k.label for k in job.known) else speakers.MARGIN)
     for t in turns:
         if t.speaker in mapping:
             t.speaker = speakers.KNOWN + mapping[t.speaker]
@@ -127,7 +128,8 @@ def transcribe(m: Models, job: Job) -> dict:
     turns = make_turns(segments, total, job.diarize)
     if not turns:
         return {**build_response([], [], [], {}, job), "language": LANG_CODES.get(job.language or "", ""),
-                "audio_seconds": round(total, 3)}
+                "audio_seconds": round(total, 3),
+                **({"speakers": speakers.carry(job, clusters, None, {})} if job.vectors else {})}
     match = _identify(m, job, audio, sr, turns, clusters) if job.diarize and job.known else None
     language = job.language
     if language is None:  # detect 1 time: short turns detect badly
@@ -142,12 +144,14 @@ def transcribe(m: Models, job: Job) -> dict:
     else:
         words = [[] for _ in turns]
     # language: the ISO code of the given or detected language ("" when unknown), as STT-B sends the Whisper code.
-    out = {**build_response(turns, texts, words, label_speakers(turns), job), "language": LANG_CODES.get(language or "", ""),
+    labels = label_speakers(turns, job.names)
+    out = {**build_response(turns, texts, words, labels, job), "language": LANG_CODES.get(language or "", ""),
            "audio_seconds": round(total, 3)}
     if match is not None:
         # The cluster ids of Pyannote become the labels of the answer, so the numbers can be read next to the transcript.
-        labels = label_speakers(turns)
         for row in match["clusters"]:
-            row["label"] = speakers.KNOWN + row["speaker"] if row["speaker"] else labels.get(row["cluster"])
+            row["label"] = job.names[speakers.KNOWN + row["speaker"]] if row["speaker"] else labels.get(row["cluster"])
         out["speaker_match"] = match
+    if job.vectors:
+        out["speakers"] = speakers.carry(job, clusters, match, labels)
     return out

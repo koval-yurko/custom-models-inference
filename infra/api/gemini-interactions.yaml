@@ -12,19 +12,59 @@ paths:
       description: |
         Gemini Interactions body with 1 audio item: inline base64 `data` (at most 20 MB), or a `uri`/`file_uri` of an
         object in the audio bucket of the model (`gs://` or a signed `https://storage.googleapis.com/` URL, see
-        `POST /v1beta/uploads`). Audio is at most 30 minutes. 1 request at a time per container.
+        `POST /v1beta/uploads`). Audio is at most 2 hours on STT-B (30 minutes before
+        image `0.2.5`) and 30 minutes on STT-A. 1 request at a time per container. The answer comes only at the end: 2 hours
+        of audio take about 7 minutes, plus the cold start. Set the client timeout to 30 minutes.
+
+        **Long recordings (the same speakers in all chunks):**
+        1. Split the recording into chunks below the audio limit.
+        2. Send chunk 1 with `speaker_vectors: true`. The answer has `speakers`: a label, an id and voice vectors for each
+           speaker.
+        3. Send chunk 2 with `known_speakers` = that `speakers` list, unchanged, and `embedding_model` =
+           `setup.diarization` of the answer. `spk_1` stays the same person.
+        4. Repeat for each chunk, in order. Add the chunk start to the word times.
+
+        STT-A supports this from the first image after `0.2.9`. STT-B supports it from image `0.2.5`. An older image ignores
+        `speaker_vectors`: the answer has no `speakers`.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/InteractionRequest" }
-            example:
-              input:
-                - { type: file, file_uri: "gs://<project>-stt-audio/files/<id>/audio" }
-              generation_config:
-                transcription_config:
-                  language_codes: [en]
-                  mode: { type: verbatim, diarization_mode: speaker, timestamp_granularities: [word] }
+            examples:
+              basic: # Terraform sorts the names: the first one is the default on the page
+                summary: 1 recording below the audio limit
+                value:
+                  input:
+                    - { type: file, file_uri: "gs://<project>-stt-audio/files/<id>/audio" }
+                  generation_config:
+                    transcription_config:
+                      language_codes: [en]
+                      mode: { type: verbatim, diarization_mode: speaker, timestamp_granularities: [word] }
+              chunk_1:
+                summary: Long recording, chunk 1 (ask for the voice vectors)
+                value:
+                  input:
+                    - { type: audio, data: "<base64 audio of chunk 1>" }
+                  generation_config:
+                    transcription_config:
+                      mode: { type: verbatim, diarization_mode: speaker, timestamp_granularities: [word] }
+                      speaker_vectors: true
+              chunk_2:
+                summary: Long recording, chunk 2 and later (send the speakers back)
+                value:
+                  input:
+                    - { type: audio, data: "<base64 audio of chunk 2>" }
+                  generation_config:
+                    transcription_config:
+                      mode: { type: verbatim, diarization_mode: speaker, timestamp_granularities: [word] }
+                      speaker_vectors: true
+                      embedding_model: pyannote/speaker-diarization-community-1
+                      known_speakers:
+                        - label: spk_1
+                          id: 0b8e3f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b
+                          samples:
+                            - { id: 1c9f4a7b-2d3e-4f60-9bac-1d2e3f4a5b6c, embedding: "<embedding from the last answer>" }
       responses:
         "200":
           description: The transcript.
@@ -90,7 +130,7 @@ components:
       description: Give `data`, or `uri` / `file_uri`.
       properties:
         type: { type: string, example: file }
-        data: { type: string, format: byte, description: Base64 audio, at most 20 MB. }
+        data: { type: string, format: byte, description: "Base64 audio, at most 20 MB." }
         uri: { type: string }
         file_uri: { type: string }
     TranscriptionConfig:
@@ -117,20 +157,23 @@ components:
                   type: array
                   items: { type: string, enum: [word] }
                   description: Verbatim only. Each word gets start and end offsets.
-        num_speakers: { type: integer, minimum: 1, maximum: 8, description: Extension. The exact speaker count, when known. }
+        num_speakers: { type: integer, minimum: 1, maximum: 8, description: "Extension. The exact speaker count, when known." }
         vad: { type: boolean, default: false, description: Extension. Skip the parts without speech. }
         known_speakers:
           type: array
           maxItems: 100
-          description: Extension (the speaker library). Matched speakers get their library id as label.
+          description: |
+            Extension. Speakers with voice samples: the speaker library, or the `speakers` list of the answer for the last
+            chunk of the same recording. A matched speaker keeps its `label`; without a label it gets `known:<id>`.
           items:
             type: object
             required: [id, samples]
             properties:
               id: { type: string, format: uuid }
+              label: { type: string, description: "spk_<n>, or known:<id>. New speakers get the next free number.", example: spk_1 }
               samples:
                 type: array
-                minItems: 1
+                description: 1 to 10 samples. It can be empty when the speaker has a label.
                 maxItems: 10
                 items:
                   type: object
@@ -141,7 +184,15 @@ components:
                     embedding: { type: string, description: A cached vector of this service. }
         embedding_model:
           type: string
-          description: Extension. The model of the cached embeddings. It must be the diarization model of this service.
+          description: |
+            Extension. The model of the embeddings in known_speakers. It must be the diarization model of this service
+            (`setup.diarization` of an answer).
+        speaker_vectors:
+          type: boolean
+          default: false
+          description: |
+            Extension. The answer gets `speakers` with a voice vector for each speaker. Send that list as known_speakers with
+            the next chunk of the same recording, so the labels stay the same. It needs diarization_mode speaker.
     InteractionRequest:
       type: object
       required: [input]
@@ -169,7 +220,7 @@ components:
         id: { type: string }
         status: { type: string, example: completed }
         model: { type: string }
-        output_text: { type: string, description: The whole transcript, 1 line per speaker turn. }
+        output_text: { type: string, description: "The whole transcript, 1 line per speaker turn." }
         language: { type: string, description: ISO code of the given or detected language ("" when unknown)., example: en }
         audio_seconds: { type: number, description: Audio length in seconds., example: 600.0 }
         steps:
@@ -202,3 +253,22 @@ components:
         speaker_match:
           type: object
           description: Only with known_speakers. Which cluster matched which known speaker, with the scores.
+        speakers:
+          type: array
+          description: |
+            Only with speaker_vectors. The known_speakers of the next chunk: the speakers of the request (also those who are
+            silent in this audio), then the new speakers. The embeddings are biometric data.
+          items:
+            type: object
+            properties:
+              label: { type: string, description: The label of the speaker in the annotations., example: spk_1 }
+              id: { type: string, format: uuid }
+              samples:
+                type: array
+                description: Empty when the audio gave no usable voice vector.
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    embedding: { type: string, description: Base64 float32 vector. }
+                    uri: { type: string, description: Only for a request sample that the service could not read. }

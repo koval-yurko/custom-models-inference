@@ -36,6 +36,10 @@ class SpeakersTest(unittest.TestCase):
         mapping, _ = speakers.assign({"A": v(1, 1, 0)}, {"x": v(1, 0.95, 0), "y": v(0.95, 1, 0)})
         self.assertEqual(mapping, {})
 
+    def test_near_tie_without_margin_takes_the_best(self):
+        mapping, _ = speakers.assign({"A": v(1, 0.99, 0)}, {"x": v(1, 0.95, 0), "y": v(0.9, 1, 0)}, margin=0)
+        self.assertEqual(mapping, {"A": "x"})
+
     def test_split_cluster_joins_its_known_speaker(self):
         mapping, _ = speakers.assign({"A": v(1, 0.05, 0), "B": v(1, 0.3, 0), "C": v(0, 0, 1)}, {"x": v(1, 0, 0)})
         self.assertEqual(mapping, {"A": "x", "B": "x"})

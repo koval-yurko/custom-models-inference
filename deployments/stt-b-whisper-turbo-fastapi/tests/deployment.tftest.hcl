@@ -41,7 +41,7 @@ run "vertex_invoke_routes" {
   command = apply
 
   assert {
-    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.2.4"
+    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.2.5"
     error_message = "the image must come from the models repo with the image_tag"
   }
   assert {
@@ -84,6 +84,20 @@ run "platforms_and_modal" {
   assert {
     condition     = output.modal.max_inputs == 3 && output.modal.timeout == 7200 && output.modal.gpus == ["L4"]
     error_message = "live mode: 2 live sessions and 1 file job per container, sessions up to 2 h, L4 only"
+  }
+}
+
+run "long_audio" {
+  command = apply
+
+  assert {
+    condition = alltrue([for p in ["/v1beta/interactions", "/modal/v1beta/interactions", "/modal/v1/audio/transcriptions"] :
+    module.model.openapi.paths[p].post["x-google-backend"].deadline == 1800])
+    error_message = "2 hours of audio take minutes: the gateway must wait 1800 s for the GPU routes"
+  }
+  assert {
+    condition     = module.model.openapi.paths["/modal/v1beta/files/{id}/transcribe"].post["x-google-backend"].deadline == 900 && module.model.openapi.paths["/v1beta/files"].get["x-google-backend"].deadline == 30
+    error_message = "transcribe in the files flow waits as long as the STT API service (900 s)"
   }
 }
 

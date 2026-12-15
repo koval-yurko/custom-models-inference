@@ -7,13 +7,18 @@ Design: docs/specs/2026-11-28-stt-speaker-library-design.md. Research: docs/rese
 3. A cluster left over joins the known speaker it is nearest to, if the cosine is at least JOIN (1 person split in 2).
 4. Each turn of TURN_MIN s or more gets its own embedding and moves to the nearest speaker of this file, if that speaker
    is TURN_MARGIN nearer than the current one.
+5. carry() gives the speakers of 1 chunk with their voice vectors, for the next chunk of the same recording
+   (docs/specs/2026-12-14-stt-speaker-chunks-design.md).
 numpy only, so the unit tests run without the GPU. The embedding calls go through the Models protocol (pipeline.py).
 """
 from __future__ import annotations
 
 import base64
+import uuid
 
 import numpy as np
+
+from speech_engine.logic import MAX_SAMPLES, Job
 
 # shortcut: fixed start values, not tuned on real files yet; tune them on the Evaluation page (logged in speaker_match).
 THRESHOLD = 0.5
@@ -45,14 +50,15 @@ def centroid(vectors: list[np.ndarray]) -> np.ndarray | None:
     return _unit(np.mean(units, axis=0)) if units else None
 
 
-def assign(clusters: dict[str, np.ndarray], known: dict[str, np.ndarray]) -> tuple[dict[str, str], list[dict]]:
+def assign(clusters: dict[str, np.ndarray], known: dict[str, np.ndarray], margin: float = MARGIN
+           ) -> tuple[dict[str, str], list[dict]]:
     """clusters: Pyannote label -> vector. known: speaker id -> centroid. -> (label -> speaker id, 1 info row per cluster)."""
     c_units = {k: u for k, u in ((k, _unit(v)) for k, v in clusters.items()) if u is not None}
     sims = {(c, s): float(cu @ kv) for c, cu in c_units.items() for s, kv in known.items()}
 
     def margin_ok(c: str, s: str) -> bool:
         others = [v for (cc, ss), v in sims.items() if cc == c and ss != s]
-        return not others or sims[c, s] - max(others) >= MARGIN
+        return not others or sims[c, s] - max(others) >= margin
 
     mapping: dict[str, str] = {}
     for (c, s), v in sorted(sims.items(), key=lambda x: -x[1]):  # greedy, best first: at most 8 clusters
@@ -84,4 +90,27 @@ def reassign(labels: list[str | None], vectors: list[np.ndarray | None], centroi
         best = max(sims, key=sims.get)
         if best != label and sims[best] - sims[label] >= TURN_MARGIN:
             out[i] = best
+    return out
+
+
+def carry(job: Job, clusters: dict[str, np.ndarray], match: dict | None, labels: dict[str, str]) -> list[dict]:
+    """The known_speakers of the next chunk: the speakers of this request (a silent one too), then the new ones.
+    match: the answer of pipeline._identify. labels: label_speakers of this answer."""
+    rows, new = (match["clusters"], match["sample_embeddings"]) if match else ([], {})
+
+    def sample(v: np.ndarray) -> dict:
+        return {"id": str(uuid.uuid4()), "embedding": to_b64(v)}
+
+    out = []
+    for k in job.known:
+        samples = [{"id": x.id, "embedding": x.embedding or new[x.id]} if x.embedding or x.id in new
+                   else {"id": x.id, "uri": x.uri} for x in k.samples]
+        heard = centroid([clusters[r["cluster"]] for r in rows if r["speaker"] == k.id])
+        if heard is not None and len(samples) < MAX_SAMPLES:
+            samples.append(sample(heard))
+        out.append({"label": job.names[KNOWN + k.id], "id": k.id, "samples": samples})
+    for cluster, label in labels.items():
+        if not cluster.startswith(KNOWN):
+            v = _unit(clusters[cluster]) if cluster in clusters else None
+            out.append({"label": label, "id": str(uuid.uuid4()), "samples": [] if v is None else [sample(v)]})
     return out
