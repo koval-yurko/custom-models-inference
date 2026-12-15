@@ -24,7 +24,7 @@ deployments/stt-b-whisper-turbo-fastapi/
     whisper_engine/logic.py          pure rules: the join of words and turns, the language codes
     whisper_engine/models.py         the real models (faster-whisper, Pyannote); needs the GPU
     tests/, Dockerfile, cloudbuild.yaml, requirements.txt
-  spike/                             live mode test adapter (gateway only); not in the image
+  tools/                             live test client (/v1/listen, gateway or local Mac); not in the image
 ```
 
 Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI and `test_live` without NumPy.
@@ -121,7 +121,7 @@ Live STT through the gateway (`/v1/listen`). Wake the model first, as above. The
 
 ```sh
 mkdir -p /tmp/live && ffmpeg -y -loglevel error -i /tmp/two.wav -ar 16000 -ac 1 -c:a pcm_s16le /tmp/live/phrase.wav
-GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/stt-b-whisper-turbo-fastapi/spike/listen_client.py \
+GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py \
   --url "${GW/https/wss}/modal/v1/listen" --gate 3 --wav /tmp/live/phrase.wav --report /tmp/live/gw.json
 ```
 
@@ -237,7 +237,7 @@ The spike measures the live route `/v1/listen` on Modal L4 before the rest of th
 
 Warning: the spike starts the Modal L4 container. The cost is about $2 in total (about $1.31 per hour with the container, less than 1 hour of GPU time). Get the user's go first.
 
-The test adapter `spike/listen_client.py` calls the gateway only, with the API key from the env `GATEWAY_API_KEY` (it never prints it). It wakes the model (`GET /modal/health`), keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. `--url` is required.
+The test adapter `tools/listen_client.py` calls the gateway only, with the API key from the env `GATEWAY_API_KEY` (it never prints it). It wakes the model (`GET /modal/health`), keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. `--url` is required.
 
 Test audio (not committed): 16 kHz mono 16-bit WAV files in `/tmp/live/`.
 
@@ -253,7 +253,7 @@ Run from `deployments/stt-b-whisper-turbo-fastapi`. Let the container scale to 0
 ```sh
 export GATEWAY_API_KEY=$(cd ../../infra/core && direnv exec . terraform output -raw api_key)
 U="$(direnv exec . terraform output -raw gateway_url | sed 's/^https/wss/')/modal/v1/listen"
-C="uv run --with websockets --with numpy python spike/listen_client.py --url $U"
+C="uv run --with websockets --with numpy python tools/listen_client.py --url $U"
 $C --gate 4 --wav /tmp/live/meeting.wav --report /tmp/live/gate4.json
 $C --gate 3 --wav /tmp/live/phrase.wav --language en --report /tmp/live/gate3.json
 for l in uk ru pl en; do $C --gate 5 --wav /tmp/live/$l.wav --report /tmp/live/gate5-$l.json; done

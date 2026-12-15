@@ -492,13 +492,13 @@ Bad:
 | Gate | Pass rule |
 |---|---|
 | 1. File speed, faster-whisper on MPS with word times, on the M4 Pro | 16.5 min Zoom file in 165 s or less (real-time factor 6 or more) |
-| 2. Live latency through `/v1/listen` on `127.0.0.1` | `latency_p50` 1.3 s or less with `spike/listen_client.py` (spike 3: 1.0 to 1.25 s per decode with option A2) |
+| 2. Live latency through `/v1/listen` on `127.0.0.1` | `latency_p50` 1.3 s or less with `deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py` (spike 3: 1.0 to 1.25 s per decode with option A2) |
 | 3. Pyannote on MPS | Same speaker count and turns as CPU on `two.wav`, no MPS error |
 | 4. Quality against Modal | Word error rate on `two.wav` and the Zoom file within 1 point of the Modal result |
 | 5. Memory | Process peak 8 GB or less (Activity Monitor or `/usr/bin/time -l`) |
 | 6. Restart | After a Mac restart and login, `service status` shows the process and `/health` answers. After `kill -9` of the process, launchd starts it again in 30 s or less |
 | 7. Key lock | Through the tunnel hostname: no key or a wrong key gets `401`, each of the 3 key forms gets `200`, `OPTIONS` gets the CORS headers with no key, `/health` answers with no key |
-| 8. Live through the tunnel | `spike/listen_client.py --url wss://<tunnel hostname>/v1/listen` with the key gets `Status ready` and finals. The connection stays open through 5 min of silence with `KeepAlive` every 30 s |
+| 8. Live through the tunnel | `deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py --url wss://<tunnel hostname>/v1/listen` with the key gets `Status ready` and finals. The connection stays open through 5 min of silence with `KeepAlive` every 30 s |
 | 10. File job during live | With `PARTIAL_SECONDS=2`, live latency stays within gate 2 while a file job runs, and the file job of 16.5 min finishes in 3 min or less after the live session ends |
 | 9. Cloudflare limit | A file job of 10 min audio through the tunnel answers before 100 s, or the README states the longest file that passes |
 
@@ -537,11 +537,11 @@ Setup:
 | 5 | Pyannote on MPS against the CPU | `diarize()` and `embed()` of the STT-A code on the Zoom file | **Pass.** MPS 35.3 s, CPU 801.1 s. Same result: 4 speakers, 272 turns, 767.5 s of speech, DER 0.0 between the 2. `embed()` works on MPS, cosine 1.0 against the CPU |
 | 6 | Memory (partial) | The mlx-whisper run of spike 2 | Process RSS 2.5 GB, MLX peak 2.9 GB, but the torch MPS driver held 10.5 GB after Pyannote. Gate 5 needs a full run with option A2 and `torch.mps.empty_cache()` after each file job |
 
-Clean-up: no cloud resource made. The spike scripts are deleted. Local data, weights and the venv (3 GB) are in `.local/stt-b-spike/` (git-ignored); the build can reuse the weights.
+Clean-up: no cloud resource made. The spike scripts are deleted. The local data, weights and venv in `.local/stt-b-spike/` are deleted.
 
 ## Evidence: build gates on the M4 Pro
 
-Date: 2026-12-16. MacBook Pro M4 Pro, 24 GB. $0 (local only). The built code ran as the LaunchAgent `com.custom-models.stt-b-local` on `127.0.0.1:8080` (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`). File jobs used `POST /v1beta/interactions` (verbatim, speakers, word times). Live sessions used `spike/listen_client.py --gate 3 --language en`. Scores: the repo scoring code against the same references as the spikes. Baselines: Modal STT-B versions `20261130T223510Z-d4a8` (Zoom) and `20261202T074559Z-5f70` (`two.wav`). The stored `two.wav` reference has the times and the speaker in the text, so the scores below use a clean copy (speaker and text only). The throwaway measurement scripts are deleted.
+Date: 2026-12-16. MacBook Pro M4 Pro, 24 GB. $0 (local only). The built code ran as the LaunchAgent `com.custom-models.stt-b-local` on `127.0.0.1:8080` (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`). File jobs used `POST /v1beta/interactions` (verbatim, speakers, word times). Live sessions used `deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py --gate 3 --language en`. Scores: the repo scoring code against the same references as the spikes. Baselines: Modal STT-B versions `20261130T223510Z-d4a8` (Zoom) and `20261202T074559Z-5f70` (`two.wav`). The stored `two.wav` reference has the times and the speaker in the text, so the scores below use a clean copy (speaker and text only). The throwaway measurement scripts are deleted.
 
 | Gate | Test | Result |
 |---|---|---|

@@ -248,7 +248,7 @@ def test(args):
     wav = two_voice_wav()
     if args.live:
         env = {**os.environ, "GATEWAY_API_KEY": key}  # the child only; listen_client sends it as x-api-key
-        return subprocess.run([str(venv_python()), str(STT_B / "spike" / "listen_client.py"), "--url",
+        return subprocess.run([str(venv_python()), str(STT_B / "tools" / "listen_client.py"), "--url",
                                f"ws://127.0.0.1:{args.port}/v1/listen", "--wav", str(wav), "--gate", "3"],
                               env=env).returncode
     body, ctype = multipart([("response_format", "verbose_json"), ("timestamp_granularities[]", "word"),
