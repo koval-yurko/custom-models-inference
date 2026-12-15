@@ -8,6 +8,8 @@
                                                                -> 201, the sample and a signed PUT URL for its WAV clip
   GET    /v1beta/speakers/<id>/samples/<sample_id>/audio       signed GET URL of the clip (playback)
   DELETE /v1beta/speakers/<id>/samples/<sample_id>             1 sample
+  POST   /v1beta/speakers/known                                {"speakers"?: [id]} -> known_speakers and embedding_model
+                                                               for a live client (Configure of /v1/listen/speakers, STT-B)
 
 Bucket layout, gs://<project_id>-stt-audio/speakers/<id>/ (the browser cuts the clip, so the service decodes no audio):
   meta.json                     {"id", "name", "created"}; the name and created also as object metadata
@@ -125,6 +127,22 @@ def cache_embeddings(store, known, new, model):
                     replace=True)
 
 
+def _known_route(method, rest, body, store, cfg, now):
+    """The known_speakers list for a live client. It holds voice vectors (biometric data): the client must not store it."""
+    if body is not None and not isinstance(body, dict):
+        return 400, _error("the body must be a JSON object")
+    ids = (body or {}).get("speakers")
+    if ids is not None:
+        have = {p["id"] for p in library(store.list(PREFIX))}
+        if not isinstance(ids, list) or not all(isinstance(i, str) and i in have for i in ids):
+            return 400, _error("speakers must be a list of speaker ids of the library")
+    try:
+        known = known_speakers(store, cfg, now(), ids)
+    except ValueError as e:
+        return 400, _error(str(e))
+    return 200, {"known_speakers": known, "embedding_model": cfg["diarization"]}
+
+
 def route(method, rest, body, store, cfg, now):
     """rest: the path parts after v1beta/speakers. Returns (HTTP status, JSON answer)."""
     if not rest and method == "GET":
@@ -138,6 +156,9 @@ def route(method, rest, body, store, cfg, now):
         store.write(f"{PREFIX}{p['id']}/meta.json", json.dumps(p).encode(), "application/json",
                     {"name": name, "created": p["created"]})
         return 201, {**p, "samples": []}
+    if rest and rest[0] == "known":
+        return _known_route(method, rest, body, store, cfg, now) if (method, len(rest)) == ("POST", 1) \
+            else (404, _error("not found", 404))
     if not rest or not ID_RE.match(rest[0]) or (len(rest) > 2 and not ID_RE.match(rest[2])):
         return (400, _error("bad speaker id or sample id")) if rest else (404, _error("not found", 404))
     shape = (method, len(rest), rest[1] if len(rest) > 1 else None, rest[3] if len(rest) > 3 else None)

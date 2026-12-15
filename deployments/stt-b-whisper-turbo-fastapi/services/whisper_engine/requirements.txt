@@ -7,6 +7,8 @@ pyannote.audio==4.1.1
 # torchcodec 0.8 matches torch 2.9 (as STT-A). Pyannote needs it only for file input; the app gives it a waveform.
 torchcodec==0.8.1
 google-cloud-storage==3.17.1
+# Nemotron 3 Diarization for /v1/listen/speakers (streaming API, research 17). The uv resolver kept every pin above.
+transformers==5.27.1
 fastapi==0.165.0
 uvicorn==0.55.0
 # uvicorn serves WebSocket (/v1/listen) only with a WebSocket library; without it, the upgrade gets 404.

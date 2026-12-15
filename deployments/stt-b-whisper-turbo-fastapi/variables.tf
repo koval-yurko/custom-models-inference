@@ -12,7 +12,7 @@ variable "region" {
 variable "image_tag" {
   description = "Tag of the GPU image that services/whisper_engine/cloudbuild.yaml pushed to the models repo. Change it for each new build."
   type        = string
-  default     = "0.2.5"
+  default     = "0.3.2"
 }
 
 variable "gateway_region" {

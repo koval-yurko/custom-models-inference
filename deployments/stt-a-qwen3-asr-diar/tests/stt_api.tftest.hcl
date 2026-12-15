@@ -34,7 +34,7 @@ run "stt_api_service" {
   command = apply
 
   assert {
-    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.6.1"
+    condition     = local.stt_api_image == "us-central1-docker.pkg.dev/p/models/stt-a-qwen3-asr-diar-api:0.6.3"
     error_message = "the STT API service runs its own image from the models repo (services/stt_api/cloudbuild.yaml)"
   }
   assert {

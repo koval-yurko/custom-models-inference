@@ -17,6 +17,8 @@ deployments/stt-b-whisper-turbo-fastapi/
     whisper_engine/main.py           starts the STT-A app with the STT-B pipeline, the Whisper language codes and /v1/listen
     whisper_engine/live.py           live commit policy: partials, finals, LocalAgreement-2, Deepgram-shaped Results
     whisper_engine/listen.py         the live WebSocket route /v1/listen (live decodes outside the file lock)
+    whisper_engine/speakers_live.py  live speakers: a speaker per word, the session resume store (/v1/listen/speakers)
+    whisper_engine/nemotron.py       the streaming diarizer Nemotron 3 Diarization (Transformers, in the image)
     whisper_engine/priority.py       live first: a file job waits at its next Whisper window or Pyannote batch while a live decode runs
     whisper_engine/pipeline.py       decode, Whisper, Pyannote, join; timings per step
     whisper_engine/logic.py          pure rules: the join of words and turns, the language codes
@@ -33,6 +35,7 @@ Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with 
 | `POST /v1beta/interactions` | The STT-A body (Gemini Interactions). Extra: `transcription_config.vad` (bool) | `output_text`, `word_info` annotations with `speaker`, `language`, `audio_seconds`, `timings` (`decode`, `asr`, `diarize`, `join` in seconds), `setup` |
 | `POST /v1/audio/transcriptions` | OpenAI multipart form: `file` (at most 25 MB), `model`, `language`?, `response_format` (`json` or `verbose_json`), `timestamp_granularities[]`?, `diarize`? (extension) | `text`, `language` (Whisper code), `duration`, `segments[]` (`start`, `end`, `text`; `speaker` with `diarize=true`) |
 | `WebSocket /v1/listen` | Query `language` (a Whisper code or `multi`, the default), `interim_results`, `encoding=linear16`, `sample_rate=16000`, `channels=1`. Binary frames: 16-bit PCM. Text frames: `Finalize`, `CloseStream`, `KeepAlive` | `Status ready`, Deepgram-shaped `Results` (partials and finals with word times), `Metadata`, `Reconnect` at 3,540 s. Close codes: 4400 bad parameters, 1013 models loading, 1000 after `CloseStream`. URL: `wss://<gateway host>/v1/listen` or `/modal/v1/listen`, with the API key as `x-api-key`, `Authorization: Bearer` or `Authorization: Token`. The CORS proxy checks the key and adds the Modal token. The gateway closes a connection at 3,600 s. Swagger UI shows it (contract `infra/api/live-listen.yaml`). Live first: a file job waits while a live decode runs. Design: [`docs/specs/2026-12-07-stt-b-live-mode-design.md`](../../docs/specs/2026-12-07-stt-b-live-mode-design.md) |
+| `WebSocket /v1/listen/speakers` | The query of `/v1/listen`, plus `session=<id>` to continue a session | The messages of `/v1/listen`, plus `speaker` (an integer from 0) on each word. `Status` has `session` and `resumed`. A new connection with the same `session` within 10 min keeps the speaker numbers. Speakers: Nemotron 3 Diarization (up to 8), on the same GPU. Contract: `infra/api/live-listen.yaml`. Research: [`docs/research/17-stt-b-live-speakers.md`](../../docs/research/17-stt-b-live-speakers.md) |
 | `POST /predict` | `{"instances": [{"audio_uri": "gs://<project_id>-stt-audio/...", "language"?: "en"}], "parameters": {"diarization"?: true, "vad"?: false, "word_timestamps"?: true}}` | `{"predictions": [<the /v1beta/interactions answer>]}` |
 
 Limits: 1 instance per request, 2 hours of audio per request (30 minutes before image `0.2.5`; longer: [Long recordings in chunks](#long-recordings-in-chunks)), 8 speakers. `audio_uri` and `file_uri` must be in the bucket `<project_id>-stt-audio` (`gs://` or a signed `https://storage.googleapis.com/` URL). A `gs://` path works only on Vertex AI: Modal and Runpod have no GCP credentials, so they need a signed URL.
@@ -53,7 +56,7 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    ```sh
    gcloud builds submit deployments \
      --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
-     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.5 --region=$GCP_REGION
+     --substitutions=_REGION=$GCP_REGION,_TAG=0.3.2 --region=$GCP_REGION
    ```
    The build fails early when CTranslate2 cannot find a CUDA or cuDNN library (Dockerfile, `ldd` check).
 3. Check, then apply.
@@ -123,6 +126,48 @@ GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/st
 ```
 
 Expected: `Status ready`, then finals with word times in the report. No key or a wrong key gives HTTP `401` and starts no GPU.
+
+Live STT with speakers (`/v1/listen/speakers`). Wake the model first, as above. This script streams a 16 kHz mono WAV in real time and prints each final with the speaker of each word. To test a reconnect, run it again within 10 min with `SESSION=<session>`: `resumed` must be `true`, and the numbers continue.
+
+```sh
+GW=$GW KEY=$KEY WAV=/tmp/live/meeting.wav uv run --with websockets python - <<'PY'
+import asyncio, json, os, urllib.request, wave, websockets
+
+async def main():
+    url = os.environ["GW"].replace("https", "wss") + "/modal/v1/listen/speakers"
+    if os.environ.get("SESSION"):
+        url += "?session=" + os.environ["SESSION"]
+    async with websockets.connect(url, additional_headers={"x-api-key": os.environ["KEY"]}) as ws:
+        print(json.loads(await ws.recv()))  # Status: session, resumed
+        if os.environ.get("NAMES"):
+            req = urllib.request.Request(os.environ["GW"] + "/v1beta/speakers/known", b"{}",
+                                         {"x-api-key": os.environ["KEY"], "Content-Type": "application/json"})
+            lib = json.load(urllib.request.urlopen(req, timeout=60))
+            await ws.send(json.dumps({"type": "Configure", **lib}))
+
+        async def send():
+            with wave.open(os.environ["WAV"]) as w:
+                while frames := w.readframes(1600):  # 100 ms
+                    await ws.send(frames)
+                    await asyncio.sleep(0.1)
+            await ws.send(json.dumps({"type": "CloseStream"}))
+
+        task = asyncio.create_task(send())
+        async for m in ws:
+            r = json.loads(m)
+            if r.get("type") in ("SpeakerMatch", "Error"):
+                print(r)
+            if r.get("type") == "Results" and r["is_final"]:
+                print(" ".join(f"[{w['speaker']}] {w['punctuated_word']}" for w in r["channel"]["alternatives"][0]["words"]))
+        await task
+
+asyncio.run(main())
+PY
+```
+
+Expected: `Status` with `session` and `resumed`, then finals with `[0]`, `[1]` … before the words. Results of the L4 test with a speaker reference: research 17, "Evidence: L4 spike".
+
+Names from the speaker library (image `0.3.1` or later, STT API `0.6.2` or later): set `NAMES=1`. The script gets the library from `POST $GW/v1beta/speakers/known` and sends it as `Configure` after `Status`. A `SpeakerMatch` line shows a number that matches a library speaker (10 s or more of speech of that speaker). An `Error` line shows a bad `Configure`. The answer of `/v1beta/speakers/known` holds voice vectors: do not save it to a file.
 
 ## Time limits for long audio
 

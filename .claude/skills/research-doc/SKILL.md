@@ -28,6 +28,7 @@ description: Write or update a research document in docs/research/ - one file th
 5. Research each question. Run independent web searches in 1 turn. Put each result straight into the options table of its question, with source IDs.
 6. Fill "Target system" from the recommended options: the table "today and target", the new path diagram, 1 sequence diagram of the main flow and the table "What the build changes".
 7. Fill "Question N: cost", "Consequences" and "Gates before the build". A spike that costs money needs the user's approval and the price first.
+   A spike is throwaway. Keep its scripts, test audio and venvs outside the repo (for example in `/tmp/<card>/`), and do not change product code or repo test tools for it. Write the method, the data source and the numbers in "Evidence", so another person can repeat the spike. Delete the spike files when the research is decided. Product code changes come only from the spec and the plan.
 8. Run the checker and the render check:
 
    ```sh

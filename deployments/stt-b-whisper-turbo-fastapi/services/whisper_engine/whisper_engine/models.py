@@ -5,6 +5,9 @@ Whisper has 2 workers: a live decode (live_asr, whisper_engine/listen.py) and a 
 Live first (whisper_engine/priority.py): the file job waits before each Whisper window and Pyannote batch while a live
 decode runs.
 
+The live route /v1/listen/speakers also uses Nemotron 3 Diarization (DIAR_DIR in the image, Transformers, float32):
+1 NemotronStream per session (whisper_engine/nemotron.py), the model is shared.
+
 Whisper is in the image (WHISPER_DIR, Dockerfile). Pyannote comes from the STT-A copy: MODEL or AIP_STORAGE_URI points
 at the pyannote folder itself (a local path, or gs:// that copy_weights copies to /tmp/models first).
 diarize(), embed() and read_audio() are the STT-A methods (embed() needs self.pipeline and self.torch).
@@ -19,6 +22,7 @@ from google.cloud import storage
 from speech_engine import models as stt_a
 from speech_engine.logic import weights_root
 from whisper_engine.logic import AsrWord, speech_words
+from whisper_engine.nemotron import NemotronStream
 from whisper_engine.priority import Hooked, LiveFirst, paced
 
 
@@ -27,6 +31,7 @@ class RealModels(stt_a.RealModels):
         import torch
         from faster_whisper import WhisperModel
         from pyannote.audio import Pipeline
+        from transformers import AutoModelForAudioFrameClassification, AutoProcessor
 
         self.torch = torch
         self.gpu = torch.cuda.get_device_name(0)
@@ -37,6 +42,10 @@ class RealModels(stt_a.RealModels):
         self.whisper = WhisperModel(os.environ.get("WHISPER_DIR", "/opt/whisper"), device="cuda",
                                     compute_type="float16", num_workers=2)
         self.gate = LiveFirst()
+        diar_dir = os.environ.get("DIAR_DIR", "/opt/nemotron-diar")
+        self.diar_proc = AutoProcessor.from_pretrained(diar_dir)
+        self.diar_proc.set_streaming_mode("low_latency")  # 1.04 s; the peek covers the newest words (research 17)
+        self.diar_model = AutoModelForAudioFrameClassification.from_pretrained(diar_dir).eval().to("cuda")
         pipeline = Pipeline.from_pretrained(str(root))
         pipeline.to(torch.device("cuda"))
         self.pipeline = Hooked(pipeline, lambda *a, **k: self.gate.wait())  # the STT-A diarize() calls it
@@ -57,3 +66,6 @@ class RealModels(stt_a.RealModels):
             segments, info = self.whisper.transcribe(audio, language=language, word_timestamps=True, vad_filter=True,
                                                      beam_size=5, condition_on_previous_text=False)
             return speech_words(segments), info.language
+
+    def diar_session(self) -> NemotronStream:
+        return NemotronStream(self.diar_model, self.diar_proc, self.gate, self.torch)

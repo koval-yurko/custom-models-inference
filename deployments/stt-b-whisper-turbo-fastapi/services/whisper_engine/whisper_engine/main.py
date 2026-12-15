@@ -1,19 +1,19 @@
 """STT-B GPU service: the STT-A HTTP app (speech_engine.main.create_app) with the STT-B pipeline and the Whisper
 language codes. Routes: GET /health and /ping, POST /v1beta/interactions, POST /predict (see speech_engine/main.py),
-and the live WebSocket /v1/listen (whisper_engine/listen.py).
+and the live WebSockets /v1/listen and /v1/listen/speakers (whisper_engine/listen.py).
 
 1 process, 1 Uvicorn worker: each process loads the models again. Spec: docs/specs/2026-11-28-stt-b-design.md.
 """
 import os
 
-from speech_engine.main import create_app, port
+from speech_engine.main import SETUP, create_app, port
 from whisper_engine.listen import add_listen_route
 from whisper_engine.logic import WHISPER_LANGS
 from whisper_engine.pipeline import transcribe
 
 
 def create_live_app(load, audio_bucket: str):
-    """The STT-A app plus /v1/listen. The holder keeps the loaded models, which create_app keeps private."""
+    """The STT-A app plus /v1/listen and /v1/listen/speakers. The holder keeps the loaded models, which create_app keeps private."""
     holder = {}
 
     def keep():
@@ -22,6 +22,8 @@ def create_live_app(load, audio_bucket: str):
 
     app = create_app(keep, audio_bucket, run=transcribe, languages=WHISPER_LANGS)
     add_listen_route(app, lambda: holder.get("m"))
+    add_listen_route(app, lambda: holder.get("m"), "/v1/listen/speakers", speakers=True, audio_bucket=audio_bucket,
+                     own_model=SETUP["diarization"])
     return app
 
 

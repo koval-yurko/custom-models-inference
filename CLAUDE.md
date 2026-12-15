@@ -71,6 +71,7 @@ All secrets live in the git-ignored root `.env` (template: `.env.example`). Neve
 
 ## Conventions and gotchas
 
+- Research spikes are throwaway: scripts, data and venvs stay outside the repo (for example `/tmp/<card>/`), and the research file holds the method and the results (project skill `research-doc`). Do not commit spike scripts, and do not change product code or repo test tools for a spike. Code changes come from the spec and plan.
 - Scripts: write every helper script in Python 3 (standard library only), in `scripts/`. Do not write shell (`.sh`) scripts. Each script loads the repo `.env` itself and takes the deployment path as an argument (see `scripts/gateway-streaming.py`, `scripts/vertex.py`).
 - Skills: create and update project skills only, in `.claude/skills/` of this repo. Do not create or change global skills in `~/.claude/skills/`, unless the user says so explicitly. Project skill for the run steps: `hcp-direnv-terraform`.
 - There are no `terraform.tfvars` files (`*.tfvars` is git-ignored). All variable values come from `.env`. `.terraform.lock.hcl` is tracked on purpose; plans are not. Never commit tokens or keys.

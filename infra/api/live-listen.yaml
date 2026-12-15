@@ -65,6 +65,75 @@ paths:
           description: The API key is missing or not valid. The model does not start.
         "429":
           description: The model is starting (no upgrade answer in 280 s). Retry after `Retry-After` seconds.
+  /v1/listen/speakers:
+    get:
+      tags: [Live transcription]
+      summary: Live transcription with speakers (WebSocket upgrade)
+      operationId: listenSpeakers
+      description: |
+        **WebSocket.** The protocol of `/v1/listen`, plus a speaker on each word. Open
+        `wss://<gateway host>/v1/listen/speakers?<query>` (or `/<platform>/v1/listen/speakers`) with the API key, as
+        for `/v1/listen`.
+
+        **Differences from `/v1/listen`**
+        - Each word in `Results` has `speaker`: an integer from 0, in the order in which the speakers first speak (up
+          to 8 speakers). In a partial the speaker can change; in a final it does not change.
+        - `Status` has `session` (an id) and `resumed` (true or false): `{"type": "Status", "state": "ready",
+          "session": "<id>", "resumed": false}`.
+        - After a drop or a `Reconnect`, open a new connection with `session=<id>` within 10 min and send again the
+          audio that has no final yet. Then `resumed` is true and each speaker keeps its number. With `resumed: false`
+          (the session ended with `CloseStream`, the 10 min passed, or the model restarted) the numbers start again.
+
+        **Names from the speaker library** (optional)
+        - Get the list from `POST /v1beta/speakers/known` (the STT API, same gateway and key). Send it as a text
+          frame: `{"type": "Configure", "known_speakers": [...], "embedding_model": "<embedding_model of that answer>"}`.
+          The normal place is right after `Status`. A second `Configure` replaces the first. After a reconnect with
+          `session=<id>`, do not send it again.
+        - When a speaker number matches a library speaker, the server sends `{"type": "SpeakerMatch", "speaker": 2,
+          "known": "<speaker id>", "similarity": 0.71}`. When the match is lost, `known` is `null`. Show the name for all
+          words of that number, also for the earlier words. A resumed session sends the current matches again right
+          after `Status`.
+        - A speaker needs 10 s or more of speech after the `Configure` before a match. A speaker who is not in the
+          library stays a number.
+        - A bad `Configure` gives `{"type": "Error", "message": "..."}`. An `Error` also comes when the samples
+          cannot be loaded, or when the vectors do not match the embedding model. The session goes on without names
+          (or with the library of the last good `Configure`).
+        - When some samples cannot be loaded (deleted, or the signed URL expired), the server uses the others and sends
+          `{"type": "Error", "samples": ["<sample id>", ...], "message": "..."}`. Get a new list from
+          `POST /v1beta/speakers/known` and send `Configure` again.
+        - `Metadata` is the last message after `CloseStream`.
+        - `known_speakers` holds voice vectors (biometric data). Do not store it.
+
+        The speakers come from Nemotron 3 Diarization, a streaming speaker model, on the same GPU.
+      parameters:
+        - name: session
+          in: query
+          description: The `session` of the `Status` of an earlier connection, to keep the speaker numbers.
+          schema: { type: string, format: uuid }
+        - name: language
+          in: query
+          description: A Whisper language code (for example `en`, `uk`), or `multi` for auto-detect.
+          schema: { type: string, default: multi }
+        - name: interim_results
+          in: query
+          description: "`false`: send only the finals."
+          schema: { type: boolean, default: true }
+        - name: encoding
+          in: query
+          schema: { type: string, enum: [linear16], default: linear16 }
+        - name: sample_rate
+          in: query
+          schema: { type: integer, enum: [16000], default: 16000 }
+        - name: channels
+          in: query
+          schema: { type: integer, enum: [1], default: 1 }
+      responses:
+        "101":
+          description: Switching Protocols. The WebSocket is open. The messages are those of `/v1/listen`, with `speaker` on each word.
+        "401":
+          description: The API key is missing or not valid. The model does not start.
+        "429":
+          description: The model is starting (no upgrade answer in 280 s). Retry after `Retry-After` seconds.
 components:
   schemas:
     ListenWord:
@@ -75,6 +144,7 @@ components:
         start: { type: number, description: Seconds from the start of the connection. }
         end: { type: number }
         confidence: { type: number, description: Always 1.0. }
+        speaker: { type: integer, description: "Only on /v1/listen/speakers: the speaker number, from 0, in order of first speech." }
     ListenResults:
       type: object
       properties:

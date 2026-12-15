@@ -41,7 +41,7 @@ run "vertex_invoke_routes" {
   command = apply
 
   assert {
-    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.2.5"
+    condition     = output.vertex.model_upload.model.containerSpec.imageUri == "us-central1-docker.pkg.dev/p/models/stt-b-whisper-turbo-fastapi:0.3.2"
     error_message = "the image must come from the models repo with the image_tag"
   }
   assert {
@@ -122,7 +122,7 @@ run "api_docs" {
   command = apply
 
   assert {
-    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1/audio/transcriptions", "/v1/listen", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
+    condition     = jsonencode(keys(output.api_docs.paths)) == jsonencode(sort(concat(["/health", "/predict", "/v1/audio/transcriptions", "/v1/listen", "/v1/listen/speakers", "/v1beta/interactions"], keys(yamldecode(file("../stt-a-qwen3-asr-diar/files_paths.yaml")).paths)))) && [for s in output.api_docs.servers : s["x-platform"]] == ["modal", "modal"]
     error_message = "the Swagger UI document has the GPU routes, the wake route, the live route and every STT API path, and 1 server per serving platform plus the default"
   }
   assert {

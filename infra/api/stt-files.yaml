@@ -284,6 +284,50 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Speaker" }
         "400": { $ref: "#/components/responses/BadRequest" }
+  /v1beta/speakers/known:
+    post:
+      tags: [Speakers]
+      summary: Get the voice vectors of the library for a live session
+      description: >-
+        The known_speakers list for the Configure message of the WebSocket /v1/listen/speakers (STT-B). A sample with a
+        cached vector of the current model sends the vector; the other samples send a signed GET URL that lasts 900 s.
+        The answer holds voice vectors (biometric data). Do not store it.
+      operationId: knownSpeakers
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                speakers:
+                  type: array
+                  description: Speaker ids of the library. Without it, all speakers with samples (at most 100).
+                  items: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The known speakers and the embedding model of their vectors.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  known_speakers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        samples:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id: { type: string, format: uuid }
+                              embedding: { type: string, description: "base64 float32 vector" }
+                              uri: { type: string, description: "signed GET URL of the WAV clip, 900 s" }
+                  embedding_model: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /v1beta/speakers/{id}:
     put:
       tags: [Speakers]

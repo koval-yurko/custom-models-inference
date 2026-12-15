@@ -1,6 +1,7 @@
 """The speaker library routes and the library part of transcribe, against a fake store and a fake GPU."""
 import json
 import unittest
+from unittest import mock
 
 from stt_api import speakers
 from tests.fakes import FID, GEMINI, FakeGpu, FakeStore, call, stored_file
@@ -64,6 +65,39 @@ class SpeakersTest(unittest.TestCase):
         self.assertEqual(call("PUT", "/v1beta/speakers/bad", {"name": "x"}, self.store)[0], 400)
         self.assertEqual(call("PUT", f"/v1beta/speakers/{other}", {"name": "x"}, self.store)[0], 404)
         self.assertEqual(call("GET", f"/v1beta/speakers/{sid}", None, self.store)[0], 404)
+
+    def test_known_full_library(self):
+        cached, (c1,) = add_speaker(self.store, "Cached", emb="AAAA")
+        fresh, (f1,) = add_speaker(self.store, "Fresh")
+        code, a = call("POST", "/v1beta/speakers/known", None, self.store)
+        self.assertEqual(code, 200, a)
+        self.assertEqual(a["embedding_model"], "pyannote/x")
+        sent = {k["id"]: k["samples"][0] for k in a["known_speakers"]}
+        self.assertEqual(set(sent), {cached, fresh})
+        self.assertEqual(sent[cached], {"id": c1, "embedding": "AAAA"})
+        self.assertIn(f"/speakers/{fresh}/samples/{f1}.wav?", sent[fresh]["uri"])
+
+    def test_known_subset(self):
+        sid1, _ = add_speaker(self.store, "One")
+        add_speaker(self.store, "Two")
+        code, a = call("POST", "/v1beta/speakers/known", {"speakers": [sid1]}, self.store)
+        self.assertEqual((code, [k["id"] for k in a["known_speakers"]]), (200, [sid1]))
+
+    def test_known_unknown_id(self):
+        add_speaker(self.store)
+        other = "1c9f4a7b-2d3e-4f60-9bac-1d2e3f4a5b6c"
+        self.assertEqual(call("POST", "/v1beta/speakers/known", {"speakers": [other]}, self.store)[0], 400)
+
+    def test_known_bad_body(self):
+        for body in [{"speakers": "x"}, {"speakers": ["bad"]}, [], "x"]:
+            self.assertEqual(call("POST", "/v1beta/speakers/known", body, self.store)[0], 400, body)
+        self.assertEqual(call("GET", "/v1beta/speakers/known", None, self.store)[0], 404)
+
+    def test_known_too_many(self):
+        add_speaker(self.store, "One")
+        add_speaker(self.store, "Two")
+        with mock.patch.object(speakers, "MAX_KNOWN", 1):
+            self.assertEqual(call("POST", "/v1beta/speakers/known", None, self.store)[0], 400)
 
     def test_sample_limit(self):
         sid, _ = add_speaker(self.store, samples=speakers.MAX_SAMPLES)

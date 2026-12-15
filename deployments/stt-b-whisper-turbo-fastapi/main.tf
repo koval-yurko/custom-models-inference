@@ -82,7 +82,8 @@ module "model" {
   post_wait = 1780
   # Live STT (whisper_engine/listen.py): WebSocket on the gateway; the CORS proxy checks the API key and adds the Modal
   # token. services/whisper_engine/tests/test_routes_documented.py fails when an engine route is not here or in spec.routes.
-  websocket_routes = ["/v1/listen"]
+  # /v1/listen/speakers: the same, plus a speaker on each word (Nemotron 3 Diarization, research 17).
+  websocket_routes = ["/v1/listen", "/v1/listen/speakers"]
   # Swagger UI documentation (infra/api/): the GPU routes, the STT API paths (the STT-A files_paths.yaml) and the live route.
   api_docs = {
     title       = "STT-B Whisper turbo + speakers"
