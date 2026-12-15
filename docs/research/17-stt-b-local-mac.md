@@ -189,56 +189,20 @@ sequenceDiagram
 | `scripts/stt-b-local.py` | New CLI, Python 3 stdlib, loads `.env` itself. Subcommands `doctor`, `install`, `start`, `test`, `uninstall` (see "Install on a Mac") |
 | `scripts/tests/test_stt_b_local.py` | New. Tests of the `doctor` checks and of the plist text (keys, absolute paths, `PATH` with `/opt/homebrew/bin`) |
 | `.gitignore` | Add `.local/` (virtual environment, weights, logs) |
-| `deployments/stt-b-whisper-turbo-fastapi/README.md` | New section "Local run on a Mac" with the commands below |
+| `deployments/stt-b-whisper-turbo-fastapi/README.md` | New section "Local Mac" with the commands below |
 | `docs/scripts.md` | 1 row for `scripts/stt-b-local.py` |
-| `.../whisper_engine/access.py` | New. 1 ASGI middleware, on only when `LOCAL_API_KEY` is set: the key check of the CORS proxy (`x-api-key`, `Authorization: Bearer`, `Authorization: Token` for the WebSocket, `hmac.compare_digest`, `401` with the same JSON body) for HTTP and WebSocket, except `GET /health`, `GET /ping` and `OPTIONS`. Starlette `CORSMiddleware` with the headers of the proxy (`*`, `GET, POST, OPTIONS`, `content-type, x-api-key, authorization`) |
+| `.../whisper_engine/access.py` | New. 1 ASGI middleware, on only when `LOCAL_API_KEY` is set: the key check of the CORS proxy (`x-api-key`, `Authorization: Bearer`, `Authorization: Token` for the WebSocket, `hmac.compare_digest`, `401` with the same JSON body) for HTTP and WebSocket, except `GET /health`, `GET /ping` and `OPTIONS`. the same CORS headers as the proxy, added by the middleware itself (`*`, `GET, POST, OPTIONS`, `content-type, x-api-key, authorization`) |
 | `.../whisper_engine/tests/test_access.py` | New. No key, a wrong key, each of the 3 key forms, `OPTIONS` with no key, `/health` with no key, a WebSocket with no key (closed) |
 | `.../whisper_engine/main.py` | Also adds `access.py` when `LOCAL_API_KEY` is set. The cloud image does not set it, so the cloud path does not change |
 | `scripts/stt-b-local.py` | Subcommands `run` and `tunnel run` load `.env` and start the server or `cloudflared`. The LaunchAgents call them, so no secret is in a plist. New subcommands `tunnel install`, `tunnel status`, `tunnel uninstall`. `doctor` fails when `LOCAL_API_KEY` is missing or shorter than 32 characters. `test` sends the key |
 | `.env.example` | `LOCAL_API_KEY` (make it with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`) and `CLOUDFLARE_TUNNEL_TOKEN`. `hcp-sync.py` does not sync them: it syncs only the values that it names |
 | `CLAUDE.md` | The exception for the local Mac run under "Anti-goals" and under "Clients reach a model only through its API Gateway" |
-| `docs/scripts.md`, STT-B `README.md` | The new script and the section "Local run on a Mac" with the tunnel steps and limits (100 s, 100 MB, Mac asleep) |
+| `docs/scripts.md`, STT-B `README.md` | The new script and the section "Local Mac" with the tunnel steps and limits (100 s, 100 MB, Mac asleep) |
 | Terraform, API Gateway, CORS proxy, Secret Manager, HCP, UI, `Dockerfile`, `requirements.txt` | No change |
 
 ### Install on a Mac
 
-The installer is the CLI `scripts/stt-b-local.py`. It follows the repo rules: Python 3 stdlib, no shell script, no Makefile, and it loads `.env` itself. It calls `uv` for the Python environment, so the Mac needs no Python of a special version: `uv` downloads Python 3.12 for the environment.
-
-| Command | What it does |
-|---|---|
-| `./scripts/stt-b-local.py doctor` | Read-only checks: Apple Silicon (`arm64`), macOS version, `uv` and `ffmpeg` on the path, `HF_TOKEN` set and accepted for `pyannote/speaker-diarization-community-1`, about 10 GB free disk, port 8080 free. Prints the fix for each failure |
-| `./scripts/stt-b-local.py install` | Makes `.local/stt-b/venv` with Python 3.12 (`uv venv`), installs `requirements-mac.txt`, downloads `dropbox-dash/faster-whisper-large-v3-turbo` at the revision of the `Dockerfile` and the Pyannote folder (pinned revision of `main.tf`) to `.local/stt-b/weights/`. A second run skips what exists |
-| `./scripts/stt-b-local.py start [--port 8080]` | Runs `python -m whisper_engine.main` in the foreground with `STT_DEVICE=mps`, `LIVE_PARTIAL_SECONDS=2`, `WHISPER_DIR`, `HF_HUB_OFFLINE=1` and the local weights folders, bound to `127.0.0.1`. Ctrl+C stops it |
-| `./scripts/stt-b-local.py test [--live]` | Makes a 2-voice WAV with macOS `say` and `ffmpeg`, sends it to `POST /v1/audio/transcriptions` and prints the words and speakers. `--live` streams the same WAV to `/v1/listen` with `spike/listen_client.py` and prints the latency |
-| `./scripts/stt-b-local.py service install` | Writes `~/Library/LaunchAgents/com.custom-models.stt-b-local.plist` and loads it (`launchctl bootstrap gui/<uid>`). The server starts now, at each login and again after a crash (question 5) |
-| `./scripts/stt-b-local.py service status` | `launchctl print` state, process ID and `GET /health` |
-| `./scripts/stt-b-local.py service restart` | `launchctl kickstart -k`, for example after a `git pull` |
-| `./scripts/stt-b-local.py service logs` | Shows the end of `.local/stt-b/logs/server.log` |
-| `./scripts/stt-b-local.py service uninstall` | `launchctl bootout` and deletes the plist |
-| `./scripts/stt-b-local.py tunnel install` | Needs `brew install cloudflared` and `CLOUDFLARE_TUNNEL_TOKEN` in `.env`. Writes a second LaunchAgent `com.custom-models.stt-b-tunnel` that calls `stt-b-local.py tunnel run`, which loads `.env` and runs `cloudflared tunnel run` with the token in its environment. No token in the plist. Starts at login, as the server does |
-| `./scripts/stt-b-local.py tunnel status` | `launchctl print` state of the tunnel agent and the `cloudflared` connection state |
-| `./scripts/stt-b-local.py tunnel uninstall` | `launchctl bootout` and deletes the plist |
-| `./scripts/stt-b-local.py uninstall` | Runs `tunnel uninstall` and `service uninstall`, then deletes `.local/stt-b/` |
-
-Steps on a new Mac:
-
-1. Install the tools: `brew install uv ffmpeg`.
-2. Clone the repo and go to its root folder.
-3. Copy `.env.example` to `.env`. Set `HF_TOKEN` and `LOCAL_API_KEY`. The local run needs no GCP, HCP or Modal value.
-4. On Hugging Face, accept the terms of `pyannote/speaker-diarization-community-1` with the same account.
-5. Run `./scripts/stt-b-local.py doctor` and fix each failure.
-6. Run `./scripts/stt-b-local.py install`. It downloads about 3 to 4 GB (not verified).
-7. Run `./scripts/stt-b-local.py start`.
-8. In a second terminal, run `./scripts/stt-b-local.py test --live`.
-9. Stop `start` (Ctrl+C). Run `./scripts/stt-b-local.py service install`. Restart the Mac, log in, and run `./scripts/stt-b-local.py service status`.
-
-To reach the server from outside (question 6), after the steps above:
-
-1. In the Cloudflare dashboard (option C2), make a tunnel. Give it a public hostname, for example `stt-b-mac.<zone>`, with the service `http://127.0.0.1:8080`.
-2. Put the tunnel token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. Do not print it.
-3. Run `brew install cloudflared`, then `./scripts/stt-b-local.py tunnel install`.
-4. Check: `curl https://<tunnel hostname>/v1/audio/transcriptions` without a key gets `401`. With `-H "x-api-key: $LOCAL_API_KEY"` and a file, it gets the words.
-5. Give clients the tunnel hostname and `LOCAL_API_KEY`: OpenAI clients as `base_url = https://<tunnel hostname>/v1` and the key as the API key, live clients as `wss://<tunnel hostname>/v1/listen` with `Authorization: Token <key>`.
+The commands and the steps are in 1 place: the section [Local Mac](../../deployments/stt-b-whisper-turbo-fastapi/README.md#local-mac) of the STT-B README. The CLI `scripts/stt-b-local.py` follows the repo rules: Python 3 stdlib, no shell script, and it loads `.env` itself. It calls `uv` for the Python environment, so the Mac needs no special Python version.
 
 ---
 

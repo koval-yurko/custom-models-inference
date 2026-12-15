@@ -312,6 +312,63 @@ OpenAI `POST /v1/audio/transcriptions` through the gateway (`/modal/v1`, openai 
 
 The warm time stays far below the 120 s that Meetily waits for 1 part.
 
+## Local Mac
+
+The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md). Decisions and evidence: [`docs/research/17-stt-b-local-mac.md`](../../docs/research/17-stt-b-local-mac.md).
+
+This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes straight to the engine. The engine checks `LOCAL_API_KEY` itself and adds the CORS headers (`whisper_engine/access.py`). No API Gateway and no CORS proxy are in the path. The cloud image does not set `LOCAL_API_KEY`, so the cloud does not change.
+
+Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/pyannote/`, `data/`, `logs/`. The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
+
+### Steps on a new Mac
+
+1. Install the tools: `brew install uv ffmpeg`.
+2. Clone the repo and go to its root folder.
+3. Copy `.env.example` to `.env`. Set `LOCAL_API_KEY` to 32 characters or more (make one: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). The local run needs no HCP or Modal value.
+4. Pyannote weights: when `GCP_PROJECT_ID` is set, `install` copies them from `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud`. Else it downloads them from Hugging Face with `HF_TOKEN`. In that case, accept the terms of `pyannote/speaker-diarization-community-1` with the same account first.
+5. `./scripts/stt-b-local.py doctor` runs read-only checks (Apple Silicon, `uv`, `ffmpeg`, 10 GB free disk, port 8080 free, `LOCAL_API_KEY`, and `HF_TOKEN` when Hugging Face is the source). It prints the fix for each failure.
+6. `./scripts/stt-b-local.py install` makes the Python 3.12 environment (`uv`), installs `requirements-mac.txt` and gets the weights. The Whisper revision comes from the `Dockerfile`. A second run skips what exists. A broken Pyannote download is repeated.
+7. `./scripts/stt-b-local.py start [--port 8080]` runs the server in the foreground (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`, `HOST=127.0.0.1`). Ctrl+C stops it. It needs `LOCAL_API_KEY`.
+8. In a second terminal, run `./scripts/stt-b-local.py test` (a 2-voice WAV made with `say` to `POST /v1/audio/transcriptions`, prints words and speakers) and `./scripts/stt-b-local.py test --live` (the same WAV to `ws://127.0.0.1:8080/v1/listen`).
+9. Stop `start`. Run `./scripts/stt-b-local.py service install`. This makes the LaunchAgent `com.custom-models.stt-b-local`: the server starts now, at each login and after a crash. No secret is in the plist.
+
+First results on the M4 Pro (24 GB), 2026-12-16: health `200` about 65 s after the start. File test: 35 words, 2 speakers. Live test: finals with a latency of 1.80 s and 1.22 s. The full gate table follows later.
+
+### Service commands
+
+| Command | What it does |
+|---|---|
+| `service status` | State and process ID from `launchctl`, and the code of `GET /health` |
+| `service restart` | `launchctl kickstart -k`, for example after a `git pull` or a `.env` change |
+| `service logs` | The last 40 lines of `.local/stt-b/logs/server.log` |
+| `service uninstall` | Unloads the agent and deletes the plist |
+| `tunnel install` | Needs `brew install cloudflared` and `CLOUDFLARE_TUNNEL_TOKEN` in `.env`. Makes the agent `com.custom-models.stt-b-tunnel`, which runs `cloudflared tunnel run` with the token in its environment (not in the plist or in `ps`) |
+| `tunnel status` | State and process ID of the tunnel agent |
+| `tunnel uninstall` | Unloads the tunnel agent and deletes its plist |
+| `uninstall` | Removes both agents, then deletes `.local/stt-b/` |
+
+All commands above are `./scripts/stt-b-local.py <command>`.
+
+### Tunnel (access from outside)
+
+1. In the Cloudflare dashboard, make a tunnel. Give it a public hostname with the service `http://127.0.0.1:8080`.
+2. Put the tunnel token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. Do not print it.
+3. Run `brew install cloudflared`, then `./scripts/stt-b-local.py tunnel install`.
+4. Check: `curl -i https://<tunnel hostname>/v1/audio/transcriptions` without a key gives `401` (with CORS headers). `GET /health` and `GET /ping` need no key. With `-H "x-api-key: <key>"` and a file, the call gives the words.
+
+Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token <key>`. A WebSocket with a wrong or missing key gets HTTP `403` on the handshake from a real server (uvicorn), not a `1008` close.
+
+Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer.
+
+### Meetily values
+
+| Setting | Value |
+|---|---|
+| Base URL | `https://<tunnel hostname>` (no `/modal` prefix) |
+| Live URL | `wss://<tunnel hostname>/v1/listen` |
+| Key | `Authorization: Token <key>` (or `x-api-key`) |
+| Keep alive | Send `{"type":"KeepAlive"}` during silence, at least every 30 s |
+
 ## Destroy
 
 Set `models: []` in the STT-A `deploy.yaml` and apply STT-A first. Then undeploy and destroy STT-B.

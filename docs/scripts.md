@@ -14,6 +14,7 @@ All scripts are Python 3 (standard library only) in `scripts/`. They load the re
 | `ui-deploy.py` | Writes `models.json` and the REST API documents `api/<id>.json` (Swagger UI page `api.html`), builds the UI, uploads to the UI bucket. A Vertex AI model gets a tab only when its endpoint has a deployed model. Flags: `--config-only`, `--local`. | Yes (UI bucket) |
 | `verify-ui.py up\|doctor\|down` | Starts the UI and the mock gateways on free ports for a verification run, checks them, stops them. Logs and evidence stay in `.verify/ui/<run-id>/`. Guide: the `verify-ui` skill. | No (local only) |
 | `verify-gcp.py state [--plan]\|smoke\|call --tts\|--llm` | Checks the real project: state (read-only), drift (`--plan`, remote plan), smoke (no key, curl-level), real calls (`call`, costs money). Reports in `.verify/gcp/`. Guide: the `verify-gcp` skill. | No (`call`: yes, model calls) |
+| `stt-b-local.py doctor\|install\|start\|test\|service\|tunnel\|uninstall` | STT-B on this Mac (MPS): checks, venv and weights in `.local/stt-b/`, the server in the foreground, a file and a live test, LaunchAgents for the server and the Cloudflare tunnel. Needs `LOCAL_API_KEY`. Steps: STT-B README, "Local Mac". | No (local only; `install` reads the weights bucket) |
 
 Why the post-apply scripts exist: the Terraform provider has no resource for a Vertex AI model deploy, and no field for gateway streaming.
 
