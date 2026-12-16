@@ -92,7 +92,7 @@ flowchart LR
 | VAD for live | faster-whisper Silero VAD | No change |
 | Partials | Every 1 s | Every 2 s (`LIVE_PARTIAL_SECONDS=2`, question 8) |
 | Process | Docker image, Modal | `uv` virtual environment, `python3 -m whisper_engine.main` |
-| Address | Gateway, CORS proxy, Modal | `https://<tunnel hostname>` from outside, `http://127.0.0.1:8080` on the Mac. Both need `LOCAL_API_KEY` |
+| Address | Gateway, CORS proxy, Modal | `https://<tunnel hostname>` from outside, `http://127.0.0.1:8687` on the Mac. Both need `LOCAL_API_KEY` |
 | Key check and CORS | CORS proxy (Cloud Run) | The engine itself (`whisper_engine/access.py`), only when `LOCAL_API_KEY` is set |
 | Audio input | `gs://`, multipart, WebSocket | Multipart and WebSocket. `gs://` only with local gcloud credentials |
 | Memory | L4 24 GB VRAM, 32 GiB RAM | About 3 to 5 GB of unified memory (not verified) |
@@ -136,7 +136,7 @@ flowchart LR
     end
     subgraph mac["MacBook, no open port"]
         T["cloudflared<br/>LaunchAgent"]
-        S["STT-B server 127.0.0.1:8080<br/>key check + CORS"]
+        S["STT-B server 127.0.0.1:8687<br/>key check + CORS"]
     end
     C -->|"HTTPS or WSS + LOCAL_API_KEY"| CF
     T -.->|"outbound tunnel"| CF

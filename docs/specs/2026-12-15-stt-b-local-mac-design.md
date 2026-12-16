@@ -10,7 +10,7 @@
 
 The user wants live captions in their own meetings in Meetily, at no cost per hour and with no cold start. STT-B on Modal costs money for each GPU hour and needs about 25 s to 200 s to wake. The MacBook (M4 Pro, 24 GB) can run the same engine all the time at no extra cost.
 
-Meetily runs on another machine. It reaches the Mac through a Cloudflare Tunnel. Clients on the Mac use `http://127.0.0.1:8080`. Both paths use 1 key from `.env` (`LOCAL_API_KEY`).
+Meetily runs on another machine. It reaches the Mac through a Cloudflare Tunnel. Clients on the Mac use `http://127.0.0.1:8687`. Both paths use 1 key from `.env` (`LOCAL_API_KEY`).
 
 Success: Meetily connects to `wss://<tunnel hostname>/v1/listen` with the key, at any time the Mac is on. It gets partials every 2 s and finals with word times, and the connection stays open through long silence.
 

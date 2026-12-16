@@ -5,7 +5,7 @@ Design: docs/research/18-stt-b-local-mac.md, "Install on a Mac".
 Run from anywhere (loads the repo .env itself; no direnv needed):
   ./scripts/stt-b-local.py doctor                # read-only checks, with the fix for each failure
   ./scripts/stt-b-local.py install               # venv (uv, Python 3.12), requirements-mac.txt, weights; skips what exists
-  ./scripts/stt-b-local.py start [--port 8080]   # the server in the foreground (needs LOCAL_API_KEY, 32+ characters)
+  ./scripts/stt-b-local.py start [--port 8687]   # the server in the foreground (needs LOCAL_API_KEY, 32+ characters)
   ./scripts/stt-b-local.py test [--live]         # 2-voice WAV -> /v1/audio/transcriptions; --live: /v1/listen
   ./scripts/stt-b-local.py service install|status|restart|logs|uninstall   # LaunchAgent of the server
   ./scripts/stt-b-local.py tunnel install|run|status|uninstall             # LaunchAgent of cloudflared (needs CLOUDFLARE_TUNNEL_TOKEN)
@@ -418,7 +418,7 @@ def main():
         c = sub.add_parser(name, help=helptext)
         c.set_defaults(fn=fn)
         if name != "install":
-            c.add_argument("--port", type=int, default=8080)
+            c.add_argument("--port", type=int, default=8687)
         if name == "test":
             c.add_argument("--live", action="store_true")
     for name, fn, actions in [("service", service, ["install", "status", "restart", "logs", "uninstall"]),
@@ -426,7 +426,7 @@ def main():
         c = sub.add_parser(name, help=f"LaunchAgent: {'/'.join(actions)}")
         c.set_defaults(fn=fn)
         c.add_argument("action", choices=actions)
-        c.add_argument("--port", type=int, default=8080)
+        c.add_argument("--port", type=int, default=8687)
     sub.add_parser("uninstall", help="remove both agents and .local/stt-b/").set_defaults(fn=uninstall)
     args = p.parse_args()
     load_env()
