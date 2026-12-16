@@ -1,9 +1,20 @@
+import importlib
+import os
 import unittest
 from datetime import datetime
+from unittest import mock
 
 import numpy as np
 
+from whisper_engine import live
 from whisper_engine.live import MAX_OPEN_SECONDS, SR, LiveSession, metadata
+
+
+class PartialSecondsTest(unittest.TestCase):
+    def test_partial_seconds_from_env(self):
+        with mock.patch.dict(os.environ, {"LIVE_PARTIAL_SECONDS": "2"}):
+            self.assertEqual(importlib.reload(live).PARTIAL_SECONDS, 2.0)
+        self.assertEqual(importlib.reload(live).PARTIAL_SECONDS, 1.0)
 
 
 class FakeAsr:

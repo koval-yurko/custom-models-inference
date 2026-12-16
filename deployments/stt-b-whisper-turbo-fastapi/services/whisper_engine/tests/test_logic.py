@@ -2,9 +2,17 @@ import unittest
 from types import SimpleNamespace as NS
 
 from speech_engine.logic import Turn, Word
-from whisper_engine.logic import WHISPER_LANGS, join, speech_words
+from whisper_engine.logic import WHISPER_LANGS, device_of, join, speech_words
 
 W = [(" Hello", 0.0, 0.5, 0), (" there.", 0.6, 1.0, 0), (" Hi", 2.0, 2.4, 1), (" you.", 2.5, 2.9, 1)]
+
+
+class DeviceTest(unittest.TestCase):
+    def test_device_defaults_are_the_cloud(self):
+        self.assertEqual(device_of({}), ("cuda", "float16"))
+
+    def test_device_from_env(self):
+        self.assertEqual(device_of({"STT_DEVICE": "mps", "WHISPER_COMPUTE": "int8_float16"}), ("mps", "int8_float16"))
 
 
 class JoinTest(unittest.TestCase):

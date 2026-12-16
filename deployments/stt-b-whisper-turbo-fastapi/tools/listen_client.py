@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Throwaway test adapter for the STT-B live mode spike (gates 3 to 6; runbook: README, "Live mode spike").
+"""Test client of the STT-B live route /v1/listen: research 16 gates 3 to 6 (runbook: README, "Live mode spike") and
+research 18 gates 2 and 8 (local Mac).
 
 It does what the Meetily adapter will do (spec part 5): wake the model and keep the audio, send Finalize at each
-speech chunk end, reconnect after a drop and merge the finals. It calls the STT-B API Gateway only (never Modal) with
-the gateway API key from the env GATEWAY_API_KEY; it never prints it.
+speech chunk end, reconnect after a drop and merge the finals. It calls the STT-B API Gateway (never Modal) or the
+local Mac server, with the key from the env GATEWAY_API_KEY; it never prints it.
 
-  uv run --with websockets --with numpy python spike/listen_client.py --url wss://<gateway host>/v1/listen \
+  uv run --with websockets --with numpy python tools/listen_client.py --url wss://<gateway host>/v1/listen \
       --wav <16 kHz mono wav> --gate 3 [--language multi] [--drops 5] [--speed 1] [--report out.json]
 
-Tests of the pure rules: cd spike && uv run --with numpy python -m unittest discover -s tests -t .
+Tests of the pure rules: cd tools && uv run --with numpy python -m unittest discover -s tests -t .
 """
 from __future__ import annotations
 

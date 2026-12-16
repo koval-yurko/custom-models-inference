@@ -24,7 +24,7 @@ deployments/stt-b-whisper-turbo-fastapi/
     whisper_engine/logic.py          pure rules: the join of words and turns, the language codes
     whisper_engine/models.py         the real models (faster-whisper, Pyannote); needs the GPU
     tests/, Dockerfile, cloudbuild.yaml, requirements.txt
-  spike/                             live mode test adapter (gateway only); not in the image
+  tools/                             live test client (/v1/listen, gateway or local Mac); not in the image
 ```
 
 Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI and `test_live` without NumPy.
@@ -121,7 +121,7 @@ Live STT through the gateway (`/v1/listen`). Wake the model first, as above. The
 
 ```sh
 mkdir -p /tmp/live && ffmpeg -y -loglevel error -i /tmp/two.wav -ar 16000 -ac 1 -c:a pcm_s16le /tmp/live/phrase.wav
-GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/stt-b-whisper-turbo-fastapi/spike/listen_client.py \
+GATEWAY_API_KEY=$KEY uv run --with websockets --with numpy python deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py \
   --url "${GW/https/wss}/modal/v1/listen" --gate 3 --wav /tmp/live/phrase.wav --report /tmp/live/gw.json
 ```
 
@@ -237,7 +237,7 @@ The spike measures the live route `/v1/listen` on Modal L4 before the rest of th
 
 Warning: the spike starts the Modal L4 container. The cost is about $2 in total (about $1.31 per hour with the container, less than 1 hour of GPU time). Get the user's go first.
 
-The test adapter `spike/listen_client.py` calls the gateway only, with the API key from the env `GATEWAY_API_KEY` (it never prints it). It wakes the model (`GET /modal/health`), keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. `--url` is required.
+The test adapter `tools/listen_client.py` calls the gateway only, with the API key from the env `GATEWAY_API_KEY` (it never prints it). It wakes the model (`GET /modal/health`), keeps the audio during the cold start, sends `Finalize` at each pause, reconnects after a drop and writes 1 JSON report per gate. `--url` is required.
 
 Test audio (not committed): 16 kHz mono 16-bit WAV files in `/tmp/live/`.
 
@@ -253,7 +253,7 @@ Run from `deployments/stt-b-whisper-turbo-fastapi`. Let the container scale to 0
 ```sh
 export GATEWAY_API_KEY=$(cd ../../infra/core && direnv exec . terraform output -raw api_key)
 U="$(direnv exec . terraform output -raw gateway_url | sed 's/^https/wss/')/modal/v1/listen"
-C="uv run --with websockets --with numpy python spike/listen_client.py --url $U"
+C="uv run --with websockets --with numpy python tools/listen_client.py --url $U"
 $C --gate 4 --wav /tmp/live/meeting.wav --report /tmp/live/gate4.json
 $C --gate 3 --wav /tmp/live/phrase.wav --language en --report /tmp/live/gate3.json
 for l in uk ru pl en; do $C --gate 5 --wav /tmp/live/$l.wav --report /tmp/live/gate5-$l.json; done
@@ -311,6 +311,81 @@ OpenAI `POST /v1/audio/transcriptions` through the gateway (`/modal/v1`, openai 
 | `language=xx` | at once | `400`, `invalid_request_error` |
 
 The warm time stays far below the 120 s that Meetily waits for 1 part.
+
+## Local Mac
+
+The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md). Decisions and evidence: [`docs/research/18-stt-b-local-mac.md`](../../docs/research/18-stt-b-local-mac.md).
+
+This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes straight to the engine. The engine checks `LOCAL_API_KEY` itself and adds the CORS headers (`whisper_engine/access.py`). No API Gateway and no CORS proxy are in the path. The cloud image does not set `LOCAL_API_KEY`, so the cloud does not change.
+
+Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/nemotron-diar/`, `weights/pyannote/`, `data/`, `logs/`. When the server or the tunnel starts, a log over 50 MB moves to `<name>.log.1` (1 old copy). The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
+
+### Steps on a new Mac
+
+1. Install the tools: `brew install uv ffmpeg`.
+2. Clone the repo and go to its root folder.
+3. Copy `.env.example` to `.env`. Set `LOCAL_API_KEY` to 32 characters or more (make one: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). The local run needs no HCP or Modal value.
+4. Pyannote weights: when `GCP_PROJECT_ID` is set, `install` copies them from `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud`. Else it downloads them from Hugging Face with `HF_TOKEN`. In that case, accept the terms of `pyannote/speaker-diarization-community-1` with the same account first. No GCP access: clear `GCP_PROJECT_ID` in `.env` and set `HF_TOKEN`.
+5. `./scripts/stt-b-local.py doctor` runs read-only checks (Apple Silicon, `uv`, `ffmpeg`, 10 GB free disk, port 8080 free, `LOCAL_API_KEY`, and `HF_TOKEN` when Hugging Face is the source). It prints the fix for each failure.
+6. `./scripts/stt-b-local.py install` makes the Python 3.12 environment (`uv`), installs `requirements-mac.txt` and gets the weights. The Whisper revision comes from the `Dockerfile`. A second run skips what exists. A broken Pyannote download is repeated.
+7. `./scripts/stt-b-local.py start [--port 8080]` runs the server in the foreground (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`, `HOST=127.0.0.1`). Ctrl+C stops it. It needs `LOCAL_API_KEY`.
+8. In a second terminal, run `./scripts/stt-b-local.py test` (a 2-voice WAV made with `say` to `POST /v1/audio/transcriptions`, prints words and speakers) and `./scripts/stt-b-local.py test --live` (the same WAV to `ws://127.0.0.1:8080/v1/listen`).
+9. Stop `start`. Run `./scripts/stt-b-local.py service install`. This makes the LaunchAgent `com.custom-models.stt-b-local`: the server starts now, at each login and after a crash. No secret is in the plist.
+
+### Gate results on the M4 Pro
+
+MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`. Data: the Zoom meeting (16.5 min, 5 speakers in the reference) and `two.wav` (12.6 s, 2 speakers). Rules: [research 18, "Gates before the build"](../../docs/research/18-stt-b-local-mac.md#gates-before-the-build).
+
+| Gate | Date | Result | Pass/fail |
+|---|---|---|---|
+| 1. File speed | 2026-12-16 | Zoom file in 125.0 s (asr 89.8 s, diarize 34.4 s), real-time factor 7.9 | Pass |
+| 2. Live latency | 2026-12-16 | 3 min of the Zoom audio: 36 finals, `latency_p50` 1.03 s, p90 1.46 s, max 1.81 s. `two.wav`: 1 final, 1.17 s | Pass |
+| 3. Pyannote on MPS | 2026-12-16 | `two.wav`: 2 speakers and 3 turns on MPS and on the CPU, the same times. The server log has no MPS error | Pass |
+| 4. Quality against Modal | 2026-12-16 | Zoom: WER 10.44 % (Modal 10.59 %), cpWER 12.68 % (13.37 %), DER 10.3 % (9.9 %). `two.wav`: WER 2.70 %, the same as Modal | Pass |
+| 5. Memory | 2026-12-16 | `phys_footprint_peak` 7,368 MB (`footprint -p <pid>`) after 3 file jobs (2 of them the Zoom file) and 3 live sessions in 1 process. The peak was there after the first Zoom job. 2.8 to 3.2 GB between jobs | Pass |
+| 6. Restart, `kill -9` | 2026-12-16 | New process after 0.7 s, `/health` `200` after 6.1 s (model load included) | Pass |
+| 6. Restart, logout and login | - | - | Open: needs the user (log in) |
+| 7. Key lock on `127.0.0.1` | 2026-12-16 | No key or a wrong key: `401` with the CORS headers. `x-api-key`, `Bearer` and `Token`: not `401`. `OPTIONS`: `204` with the CORS headers. `/health` and `/ping`: `200`. WebSocket with no key or a wrong key: `403` on the handshake | Pass (the tunnel part is open) |
+| 7. Key lock through the tunnel | 2026-12-16 | `https://<tunnel hostname>`, from another network: no key or a wrong key gets `401`. The 3 key forms get past the lock (`400` for an empty body). `OPTIONS` gets `204` with the CORS headers. `/health` gets `200` with no key. A WebSocket upgrade with no key is rejected | Pass |
+| 8. Live through the tunnel | 2026-12-16 | 16 s of 2 voices (macOS `say`) with `tools/listen_client.py`: final 1.05 s after `Finalize` on `/v1/listen`, 1.28 s on `/v1/listen/speakers`. On `/v1/listen/speakers` with `Authorization: Token`: the 2 phrases got speakers 0 and 1. Then 5 min of silence with `KeepAlive` every 30 s: the connection stayed open, and the same audio again got the same finals and speakers | Pass |
+| 9. Cloudflare limit | 2026-12-16 | `POST /v1/audio/transcriptions` with `diarize=true` through the tunnel: 16 s file in 4 to 11 s, 2 speakers. 10 min file (19 MB) in 50 s: `200`, 1,741 words, 2 speakers. At this speed, the longest file under the limit of about 100 s is about 20 min (estimate, not measured) | Pass |
+| 10. File job during live | 2026-12-16 | 10 min live session at real time, Zoom file job from second 10. The file job took 189.7 s and ended 401 s before the live session ended. Live `latency_p50` during the file job 1.41 s (p90 2.12 s, max 2.39 s); after it 1.00 s | Accepted: the latency during the file job is 0.11 s over the gate 2 limit (1.3 s). The user accepted 1.41 s on 2026-12-16. The file job part passes |
+| 11. Live speakers on MPS | 2026-12-16 | `/v1/listen/speakers` through the tunnel: speakers 0 and 1 on 2 voices, final 1.28 s after `Finalize`, no error. The memory peak with Nemotron loaded (gate 5) is not measured | Partly: memory open |
+
+### Service commands
+
+| Command | What it does |
+|---|---|
+| `service status` | State and process ID from `launchctl`, and the code of `GET /health` |
+| `service restart` | `launchctl kickstart -k`, for example after a `git pull` or a `.env` change |
+| `service logs` | The last 40 lines of `.local/stt-b/logs/server.log` |
+| `service uninstall` | Unloads the agent and deletes the plist |
+| `tunnel install` | Needs `brew install cloudflared` and `CLOUDFLARE_TUNNEL_TOKEN` in `.env`. Makes the agent `com.custom-models.stt-b-tunnel`, which runs `cloudflared tunnel run` with the token in its environment (not in the plist or in `ps`) |
+| `tunnel status` | State and process ID of the tunnel agent |
+| `tunnel uninstall` | Unloads the tunnel agent and deletes its plist |
+| `uninstall` | Removes both agents, then deletes `.local/stt-b/` |
+
+All commands above are `./scripts/stt-b-local.py <command>`.
+
+### Tunnel (access from outside)
+
+1. In the Cloudflare dashboard, make a tunnel. Give it a public hostname with the service `http://127.0.0.1:8080`.
+2. Put the tunnel token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. Do not print it.
+3. Run `brew install cloudflared`, then `./scripts/stt-b-local.py tunnel install`.
+4. Check: `curl -i https://<tunnel hostname>/v1/audio/transcriptions` without a key gives `401` (with CORS headers). `GET /health` and `GET /ping` need no key. With `-H "x-api-key: <key>"` and a file, the call gives the words.
+
+Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token <key>`. A WebSocket with a wrong or missing key gets HTTP `403` on the handshake from a real server (uvicorn), not a `1008` close.
+
+Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8080` on the Mac, or to Modal.
+
+### Meetily values
+
+| Setting | Value |
+|---|---|
+| Base URL | `https://<tunnel hostname>` (no `/modal` prefix) |
+| Live URL | `wss://<tunnel hostname>/v1/listen`, or `wss://<tunnel hostname>/v1/listen/speakers` for a speaker on each word |
+| Key | `Authorization: Token <key>` (or `x-api-key`) |
+| Keep alive | Send `{"type":"KeepAlive"}` during silence, at least every 30 s |
 
 ## Destroy
 
