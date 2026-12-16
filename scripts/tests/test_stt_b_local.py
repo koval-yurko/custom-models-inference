@@ -1,4 +1,4 @@
-import importlib.util, pathlib, plistlib, unittest
+import tempfile, importlib.util, pathlib, plistlib, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 ROOT = HERE.parent
@@ -19,6 +19,17 @@ class Pure(unittest.TestCase):
         self.assertEqual(m.whisper_revision(text), "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf")
         self.assertEqual(m.whisper_revision(text, m.NEMOTRON_REPO), "52a432672732425e4c19765b9fec9b5810e6f4ba")
         self.assertTrue(all(f"'{f}'" in text for f in m.NEMOTRON_FILES))  # the same files as the image
+
+    def test_rotate_keeps_one_copy_and_empties_the_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = pathlib.Path(d) / "server.log"
+            log.write_bytes(b"x" * 20)
+            m.rotate(log, max_bytes=50)
+            self.assertEqual(log.stat().st_size, 20)  # under the limit: no change
+            m.rotate(log, max_bytes=10)
+            self.assertEqual(log.stat().st_size, 0)
+            self.assertEqual((pathlib.Path(d) / "server.log.1").read_bytes(), b"x" * 20)
+            m.rotate(pathlib.Path(d) / "missing.log")  # no file: no error
 
     def test_server_env(self):
         env = m.server_env({"LOCAL_API_KEY": "k" * 32, "HF_TOKEN": "x", "GOOGLE_APPLICATION_CREDENTIALS": "y", "PATH": "/bin"}, pathlib.Path("/r/.local/stt-b"), 8080)

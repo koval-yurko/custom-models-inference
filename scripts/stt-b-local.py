@@ -213,6 +213,14 @@ def install(args):
     return 0
 
 
+def rotate(log, max_bytes=50_000_000):
+    """Keep 1 old copy (<log>.1) and empty a log over max_bytes. launchd appends to the same file, so truncate it."""
+    # shortcut: rotates only when the process starts (login, crash, service restart); add a timer if logs grow fast.
+    if log.exists() and log.stat().st_size > max_bytes:
+        shutil.copyfile(log, log.with_name(log.name + ".1"))
+        os.truncate(log, 0)
+
+
 def start(args):
     err = check_key(os.environ.get("LOCAL_API_KEY"))
     if err:
@@ -221,6 +229,7 @@ def start(args):
     py = venv_python()
     if not py.exists():
         sys.exit("no venv: run ./scripts/stt-b-local.py install first")
+    rotate(LOCAL / "logs" / "server.log")
     # execve: the server takes over this process, so launchd supervises the server itself.
     os.execve(py, [str(py), "-m", "whisper_engine.main"], server_env(os.environ, LOCAL, args.port))
 
@@ -277,7 +286,10 @@ def test(args):
         print(f"[{s['start']:6.2f}-{s['end']:6.2f}] {s.get('speaker', '?')}: {s['text'].strip()}")
     speakers = {s.get("speaker") for s in answer.get("segments", [])} - {None}
     print(f"{len(answer.get('words', []))} words, {len(speakers)} speakers, language {answer.get('language')}")
-    return 0 if answer.get("words") else 1
+    if not answer.get("words") or len(speakers) < 2:  # the test file has 2 voices
+        print("FAIL: expected words from 2 speakers", file=sys.stderr)
+        return 1
+    return 0
 
 
 SERVER_LABEL = "com.custom-models.stt-b-local"
@@ -381,6 +393,7 @@ def tunnel(args):
         if not exe or not token:
             print("cloudflared or CLOUDFLARE_TUNNEL_TOKEN is missing", file=sys.stderr)
             return 2
+        rotate(LOCAL / "logs" / "tunnel.log")
         # The token goes in the environment, not in argv, so `ps` does not show it.
         os.execvpe(exe, [exe, "tunnel", "--no-autoupdate", "run"], {**os.environ, "TUNNEL_TOKEN": token})
     if args.action == "status":

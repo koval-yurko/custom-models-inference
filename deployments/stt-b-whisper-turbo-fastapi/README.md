@@ -318,7 +318,7 @@ The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a sp
 
 This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes straight to the engine. The engine checks `LOCAL_API_KEY` itself and adds the CORS headers (`whisper_engine/access.py`). No API Gateway and no CORS proxy are in the path. The cloud image does not set `LOCAL_API_KEY`, so the cloud does not change.
 
-Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/pyannote/`, `data/`, `logs/`. The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
+Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/nemotron-diar/`, `weights/pyannote/`, `data/`, `logs/`. When the server or the tunnel starts, a log over 50 MB moves to `<name>.log.1` (1 old copy). The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
 
 ### Steps on a new Mac
 
@@ -349,7 +349,7 @@ MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`
 | 7. Key lock through the tunnel | 2026-12-16 | `https://<tunnel hostname>`, from another network: no key or a wrong key gets `401`. The 3 key forms get past the lock (`400` for an empty body). `OPTIONS` gets `204` with the CORS headers. `/health` gets `200` with no key. A WebSocket upgrade with no key is rejected | Pass |
 | 8. Live through the tunnel | 2026-12-16 | 16 s of 2 voices (macOS `say`) with `tools/listen_client.py`: final 1.05 s after `Finalize` on `/v1/listen`, 1.28 s on `/v1/listen/speakers`. On `/v1/listen/speakers` with `Authorization: Token`: the 2 phrases got speakers 0 and 1. Then 5 min of silence with `KeepAlive` every 30 s: the connection stayed open, and the same audio again got the same finals and speakers | Pass |
 | 9. Cloudflare limit | 2026-12-16 | `POST /v1/audio/transcriptions` with `diarize=true` through the tunnel: 16 s file in 4 to 11 s, 2 speakers. 10 min file (19 MB) in 50 s: `200`, 1,741 words, 2 speakers. At this speed, the longest file under the limit of about 100 s is about 20 min (estimate, not measured) | Pass |
-| 10. File job during live | 2026-12-16 | 10 min live session at real time, Zoom file job from second 10. The file job took 189.7 s and ended 401 s before the live session ended. Live `latency_p50` during the file job 1.41 s (p90 2.12 s, max 2.39 s); after it 1.00 s | Fail: the latency during the file job is 0.11 s over the gate 2 limit (1.3 s). The file job part passes |
+| 10. File job during live | 2026-12-16 | 10 min live session at real time, Zoom file job from second 10. The file job took 189.7 s and ended 401 s before the live session ended. Live `latency_p50` during the file job 1.41 s (p90 2.12 s, max 2.39 s); after it 1.00 s | Accepted: the latency during the file job is 0.11 s over the gate 2 limit (1.3 s). The user accepted 1.41 s on 2026-12-16. The file job part passes |
 | 11. Live speakers on MPS | 2026-12-16 | `/v1/listen/speakers` through the tunnel: speakers 0 and 1 on 2 voices, final 1.28 s after `Finalize`, no error. The memory peak with Nemotron loaded (gate 5) is not measured | Partly: memory open |
 
 ### Service commands
