@@ -53,11 +53,11 @@ Change only the research file (and the spec, if it exists). Do it in place:
 
 A spike is a throwaway test that gives evidence for a question. Its scripts do not stay in the repo.
 
-1. Put spike data, weights and virtual environments in `.local/<slug>/` (git-ignored). Put the spike scripts in 1 throwaway folder.
+1. Put the spike scripts, data, weights and virtual environments outside the repo, in `/tmp/<card>/` (see step 7).
 2. Write the results into the research file: a section `## Evidence: spikes <n> to <m> on <machine>`, with the date, the cost, the data, the setup facts that the build needs (versions, weights repo and revision, the commands that worked) and 1 row per fact with its test and result.
 3. In "Spike before the build", mark the spikes that ran. Keep only the open spikes in the table.
 4. After the results are in the file, delete the spike scripts. Do not leave a path to them in any doc. Write "The spike scripts are deleted" in the clean-up line of the evidence section.
-5. Stop every process and cloud resource that the spike started. List the local data that stays in `.local/` with its size, and ask the user if it can go.
+5. Stop every process and cloud resource that the spike started. List the data that stays in `/tmp/<card>/` with its size, and ask the user if it can go.
 
 ## Checker
 

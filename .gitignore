@@ -58,5 +58,5 @@ ui/public/api/
 # Verification runs (scripts/verify-ui.py): logs and evidence, kept after cleanup
 .verify/
 
-# Local runs and spike data (venv, weights, data, logs); spike scripts are deleted after a spike
+# Local runs (scripts/stt-b-local.py: venv, weights, data, logs)
 .local/
