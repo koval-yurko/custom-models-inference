@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from speech_engine import main as app_main
 from speech_engine import speakers
-from speech_engine.logic import BadRequest, Job, KnownSpeaker, Sample, parse_request
+from speech_engine.logic import BadRequest, Job, KnownSpeaker, Sample, _known, parse_request
 from whisper_engine import pipeline
 from whisper_engine.logic import MAX_SECONDS, WHISPER_LANGS
 
@@ -657,3 +657,81 @@ class AccessTest(unittest.TestCase):
         from whisper_engine.main import create_live_app
         with TestClient(create_live_app(lambda: self.m, "B")) as c:
             self.assertNotEqual(c.post("/v1/audio/transcriptions").status_code, 401)
+
+
+class LocalLibraryTest(unittest.TestCase):
+    """The speaker library of the Mac run (whisper_engine/local_library.py)."""
+
+    def setUp(self):
+        import tempfile
+        from whisper_engine.main import create_live_app
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.m = FakeLiveModels()
+        self.c = TestClient(create_live_app(lambda: self.m, "B", api_key=KEY, speakers_dir=self.dir.name),
+                            headers={"x-api-key": KEY})
+        self.c.__enter__()
+        self.addCleanup(self.c.__exit__, None, None, None)
+        for _ in range(100):
+            if self.c.get("/health").status_code == 200:
+                break
+            time.sleep(0.05)
+
+    def upload(self, sid, seconds=3.0):
+        with mock.patch("speech_engine.pipeline.decode", return_value=(np.full(int(seconds * SR), 0.1, np.float32), SR)):
+            return self.c.post(f"/v1beta/speakers/{sid}/samples", content=b"RIFF....", headers={"content-type": "audio/wav"})
+
+    def test_empty_at_start(self):
+        self.assertEqual(self.c.get("/v1beta/speakers").json(), {"speakers": []})
+        self.assertEqual(self.c.post("/v1beta/speakers/known").json(), {"known_speakers": [], "embedding_model": ""})
+
+    def test_full_flow(self):
+        p = self.c.post("/v1beta/speakers", json={"name": " Anna "})
+        self.assertEqual(p.status_code, 201)
+        sid = p.json()["id"]
+        self.assertEqual(self.c.put(f"/v1beta/speakers/{sid}", json={"name": "Ann"}).json()["name"], "Ann")
+        r = self.upload(sid)
+        self.assertEqual(r.status_code, 201)
+        smp = r.json()["sample"]
+        self.assertEqual((smp["speaker_id"], smp["seconds"]), (sid, 3.0))
+        self.assertNotIn("emb", smp)
+        self.assertEqual(self.m.embed_live, [True])  # embedded at upload, live first
+        lib = self.c.get("/v1beta/speakers").json()["speakers"]
+        self.assertEqual([(x["name"], len(x["samples"])) for x in lib], [("Ann", 1)])
+        k = self.c.post("/v1beta/speakers/known", json={"speakers": [sid]}).json()
+        self.assertEqual(k["known_speakers"][0]["samples"][0]["id"], smp["id"])
+        np.testing.assert_allclose(speakers.from_b64(k["known_speakers"][0]["samples"][0]["embedding"]), [1, 0, 0])
+        a = self.c.get(f"/v1beta/speakers/{sid}/samples/{smp['id']}/audio")
+        self.assertEqual((a.status_code, a.headers["content-type"], a.content[:4]), (200, "audio/wav", b"RIFF"))
+        self.assertEqual(self.c.delete(f"/v1beta/speakers/{sid}/samples/{smp['id']}").status_code, 200)
+        self.assertEqual(self.c.post("/v1beta/speakers/known").json()["known_speakers"], [])
+        self.assertEqual(self.c.delete(f"/v1beta/speakers/{sid}").json(), {"deleted": sid})
+        self.assertEqual(self.c.get("/v1beta/speakers").json(), {"speakers": []})
+
+    def test_known_feeds_configure(self):
+        sid = self.c.post("/v1beta/speakers", json={"name": "A"}).json()["id"]
+        self.upload(sid)
+        known = self.c.post("/v1beta/speakers/known").json()
+        _known(known["known_speakers"], "B", known["embedding_model"], app_main.SETUP["diarization"])  # no BadRequest
+
+    def test_bad_requests(self):
+        self.assertEqual(self.c.post("/v1beta/speakers", json={"name": ""}).status_code, 400)
+        missing = "00000000-0000-4000-8000-000000000000"
+        self.assertEqual(self.c.put(f"/v1beta/speakers/{missing}", json={"name": "x"}).status_code, 404)
+        self.assertEqual(self.upload(missing).status_code, 404)
+        self.assertEqual(self.c.delete("/v1beta/speakers/..").status_code, 404)
+        sid = self.c.post("/v1beta/speakers", json={"name": "A"}).json()["id"]
+        self.assertEqual(self.upload(sid, seconds=0.5).status_code, 400)
+        self.assertEqual(self.upload(sid, seconds=31).status_code, 400)
+        self.assertEqual(self.c.post("/v1beta/speakers/known", json={"speakers": [missing]}).status_code, 400)
+        for _ in range(10):
+            self.upload(sid)
+        self.assertEqual(self.upload(sid).status_code, 400)  # 10 samples at most
+
+    def test_needs_the_local_key(self):
+        self.assertEqual(self.c.get("/v1beta/speakers", headers={"x-api-key": "x" * 32}).status_code, 401)
+
+    def test_not_in_the_cloud_app(self):
+        from whisper_engine.main import create_live_app
+        with TestClient(create_live_app(lambda: self.m, "B")) as c:
+            self.assertEqual(c.get("/v1beta/speakers").status_code, 404)

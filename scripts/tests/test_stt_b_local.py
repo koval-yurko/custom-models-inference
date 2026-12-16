@@ -37,6 +37,7 @@ class Pure(unittest.TestCase):
                          ("mps", "2", "127.0.0.1", "8080"))
         self.assertEqual(env["WHISPER_DIR"], "/r/.local/stt-b/weights/whisper")
         self.assertEqual(env["DIAR_DIR"], "/r/.local/stt-b/weights/nemotron-diar")
+        self.assertEqual(env["SPEAKERS_DIR"], "/r/.local/stt-b/speakers")  # the local speaker library
         self.assertEqual(env["MODEL"], "/r/.local/stt-b/weights/pyannote")
         self.assertEqual((env["WHISPER_COMPUTE"], env["HF_HUB_OFFLINE"]), ("float16", "1"))
         self.assertEqual(env["LOCAL_API_KEY"], "k" * 32)

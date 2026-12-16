@@ -77,7 +77,7 @@ def server_env(environ: Mapping[str, str], root: Path, port: int) -> dict:
     keep = {k: environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LOCAL_API_KEY") if k in environ}
     return {**keep, "STT_DEVICE": "mps", "WHISPER_COMPUTE": "float16", "LIVE_PARTIAL_SECONDS": "2",
             "HOST": "127.0.0.1", "PORT": str(port), "WHISPER_DIR": str(root / "weights" / "whisper"),
-            "DIAR_DIR": str(root / "weights" / "nemotron-diar"),
+            "DIAR_DIR": str(root / "weights" / "nemotron-diar"), "SPEAKERS_DIR": str(root / "speakers"),
             "MODEL": str(root / "weights" / "pyannote"), "HF_HUB_OFFLINE": "1",
             "PYTHONPATH": f"{ENGINE}:{SPEECH}"}
 

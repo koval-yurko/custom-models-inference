@@ -318,7 +318,7 @@ The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a sp
 
 This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes straight to the engine. The engine checks `LOCAL_API_KEY` itself and adds the CORS headers (`whisper_engine/access.py`). No API Gateway and no CORS proxy are in the path. The cloud image does not set `LOCAL_API_KEY`, so the cloud does not change.
 
-Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/nemotron-diar/`, `weights/pyannote/`, `data/`, `logs/`. When the server or the tunnel starts, a log over 50 MB moves to `<name>.log.1` (1 old copy). The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
+Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/nemotron-diar/`, `weights/pyannote/`, `speakers/`, `data/`, `logs/`. When the server or the tunnel starts, a log over 50 MB moves to `<name>.log.1` (1 old copy). The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
 
 ### Steps on a new Mac
 
@@ -378,6 +378,26 @@ Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token 
 
 Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8687` on the Mac, or to Modal.
 
+### Speaker library (local)
+
+The Mac run has its own speaker library in `.local/stt-b/speakers/` (`SPEAKERS_DIR`, code `whisper_engine/local_library.py`). It is separate from the cloud library of STT-A and starts empty. The cloud image does not set `SPEAKERS_DIR`, so the cloud has no such routes. The routes need the key and use the paths and JSON of the STT API, with 2 differences:
+
+- A sample upload sends the audio clip (1 to 30 s, any ffmpeg format) as the body of `POST /v1beta/speakers/<id>/samples`. The engine embeds it at once, so the models must be loaded (else `503`).
+- `GET /v1beta/speakers/<id>/samples/<sample_id>/audio` answers with the 16 kHz mono WAV, not with a URL.
+
+Add a speaker and 1 sample (on the Mac; through the tunnel, use `https://<tunnel hostname>`):
+
+```sh
+KEY=$(grep '^LOCAL_API_KEY=' .env | cut -d= -f2- | cut -d' ' -f1)
+ID=$(curl -sS -X POST http://127.0.0.1:8687/v1beta/speakers -H "x-api-key: $KEY" -H 'content-type: application/json' \
+  -d '{"name": "Anna"}' | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
+curl -sS -X POST "http://127.0.0.1:8687/v1beta/speakers/$ID/samples" -H "x-api-key: $KEY" -H 'content-type: audio/wav' \
+  --data-binary @anna-10s.wav
+curl -sS http://127.0.0.1:8687/v1beta/speakers -H "x-api-key: $KEY"
+```
+
+A live client gets the library with `POST /v1beta/speakers/known` (vectors only) and sends it as `Configure` on `/v1/listen/speakers`. The answer holds voice vectors: do not save it to a file. `./scripts/stt-b-local.py uninstall` deletes `.local/stt-b/` and the library with it.
+
 ### Meetily values
 
 | Setting | Value |
@@ -386,6 +406,7 @@ Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a req
 | Live URL | `wss://<tunnel hostname>/v1/listen`, or `wss://<tunnel hostname>/v1/listen/speakers` for a speaker on each word |
 | Key | `Authorization: Token <key>` (or `x-api-key`) |
 | Keep alive | Send `{"type":"KeepAlive"}` during silence, at least every 30 s |
+| Speaker library | `https://<tunnel hostname>/v1beta/speakers` (the local library, see "Speaker library (local)") |
 
 ## Destroy
 
