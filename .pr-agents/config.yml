@@ -1,0 +1,3 @@
+# pr-agents options: https://github.com/koval-yurko/pr-agents/blob/master/docs/reference/configuration.md
+# The defaults apply to every key not set here (Reviewer every_push, Steward auto, no Approvals policy).
+monthlyCapUsd: 20
