@@ -97,5 +97,5 @@ Already installed: `terraform`, `gcloud`. Useful MCP servers and skills:
 
 - `context7` MCP — current docs for the `google` provider and vLLM flags (versions move fast; the provider is pinned `~> 8.10`).
 - `pycharm` MCP (in `.mcp.json`) — file and symbol search; optional, the repo has no Python.
-- `superpowers` plugin (enabled in `.claude/settings.json`) — brainstorming, writing-plans and verification skills match the spec/plan workflow in `docs/specs/`.
+- `superpowers` plugin (enabled in `.claude/settings.json`) — brainstorming, writing-plans and verification skills match the spec/plan workflow in `docs/specs/`. Save every design (`YYYY-MM-DD-<topic>-design.md`) and every plan (`YYYY-MM-DD-<topic>-plan.md`) in `docs/specs/`, not in the skills' default `docs/superpowers/` folders.
 - Optional: a Terraform MCP server (`hashicorp/terraform-mcp-server`) for provider and module lookups, and `tflint` for linting (installed, see Commands).
