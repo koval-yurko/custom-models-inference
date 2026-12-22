@@ -544,6 +544,22 @@ Bad:
 | 8. Runner restart | After a Mac reboot and login, `mac.py status` shows the runner, the gateway, the tunnel and STT-B up, with no manual step |
 | 9. Split | `./scripts/check.py` passes. `grep -r "stt-b-local.py"` finds nothing outside research 18 and its spec and plan. The cloud image build has no `local-mac/` file |
 
+### Evidence (PR 1, on the Mac, 2026-12-22)
+
+The developer Mac (Apple Silicon, 48 GB). The deploy clone is `~/custom-models-mac` at the PR 1 branch. `mac.py deploy` ran by hand (no runner in PR 1). Gates 3 and 4 used 2 local test commits that were never pushed.
+
+| Gate | Result | Pass/fail |
+|---|---|---|
+| 3. Deploy | A commit with a comment change in `whisper_engine/`: `mac.py deploy <sha>` restarted only STT-B (the gateway did not restart), the test found 2 speakers, exit 0. `status` showed the new SHA and STT-B healthy on 8688 | Pass |
+| 4. Roll back | A commit that stops the engine at import (`health_timeout_s` 30): the health wait failed after 30 s. The roll back checked out the old SHA, restarted STT-B, the test found 2 speakers, and the gateway restarted. Exit 1. `deployed-sha` stayed the old SHA. STT-B answered `200` | Pass |
+| 6. Gateway | Through the tunnel: `/v1/listen` and `/stt-b/v1/listen` both streamed the full text of the 2-voice file (`tools/listen_client.py`). No key or a wrong key: `401`. A WebSocket upgrade with no key: `401`. `x-api-key`, `Bearer`, `bearer` and `Token`: `200`. `OPTIONS`: `204` with the 4 CORS headers. `/health` and `/stt-b/health` with no key: `200`. A test speaker was made and deleted with `DELETE` (`200`). On the Mac, `127.0.0.1:8687` with the key: `200`, with no key: `401` | Pass |
+| 7. Memory check | `MAC_MEMORY_GB=4 mac.py deploy`: exit 1 at the check (5 GB needed). The STT-B process ID did not change | Pass |
+| 9. Split | The Python steps of `./scripts/check.py` pass. The Terraform steps did not run: `terraform` is not installed on this Mac | Partly |
+
+Gates 1, 2, 5 and 8 are for PR 2 (runner and workflow).
+
+Found on the Mac: the tunnel runs as the system daemon `com.cloudflare.cloudflared` (`cloudflared service install`, token in `/Library/Application Support`), not as a LaunchAgent. Its public hostname for STT-B already points to `http://127.0.0.1:8687`. The developer kept the daemon, so `mac.py tunnel install` did not run. The daemon also runs before a login.
+
 ## Sources
 
 - [GH1] GitHub Docs, Secure use reference (self-hosted runners and public repositories): https://docs.github.com/en/actions/reference/security/secure-use

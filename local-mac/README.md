@@ -52,11 +52,11 @@ MAC_DEPLOY_DIR=/Users/<you>/custom-models-mac
 ## Setup on a new Mac
 
 1. Install the tools: `brew install uv ffmpeg caddy cloudflared`.
-2. Make the deploy clone: `git clone git@github.com:koval-yurko/custom-models-inference.git ~/custom-models-mac`.
+2. Make the deploy clone: `git clone git@github.com:koval-yurko/custom-models-inference.git ~/custom-models-mac`. When SSH does not work, clone over HTTPS and let `gh` give the credential: `git -c credential.helper='!gh auth git-credential' clone https://github.com/koval-yurko/custom-models-inference.git ~/custom-models-mac`, then `git -C ~/custom-models-mac config credential.helper '!gh auth git-credential'` (so `deploy` can run `git fetch`).
 3. Write `~/custom-models-mac/.env` (section above).
-4. In the Cloudflare dashboard, make a tunnel. Give it a public hostname with the service `http://127.0.0.1:8687`. Put its token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
+4. In the Cloudflare dashboard, make a tunnel. Give it a public hostname with the service `http://127.0.0.1:8687`. Put its token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. When the Mac already runs `cloudflared` as a system daemon (`cloudflared service install`, the developer Mac does), keep it: point its public hostname to `http://127.0.0.1:8687`, skip `mac.py tunnel install`, and leave `CLOUDFLARE_TUNNEL_TOKEN` out. `status` then shows the process ID of that `cloudflared`.
 5. In the deploy clone, run `local-mac/mac.py doctor`. Fix each `FAIL`.
-6. Run `local-mac/mac.py tunnel install`, then `local-mac/mac.py deploy`. The first deploy installs every served model, starts it, runs its test and starts the gateway. The first STT-B install downloads about 5 GB.
+6. Run `local-mac/mac.py tunnel install` (not with a system daemon, see step 4), then `local-mac/mac.py deploy`. The first deploy installs every served model, starts it, runs its test and starts the gateway. The first STT-B install downloads about 5 GB.
 7. Check: `local-mac/mac.py status`, then a call through the tunnel (see the README of the model).
 
 ## Move from the old run (`scripts/stt-b-local.py`)
@@ -79,7 +79,7 @@ The old run used the developer clone, the agent `com.custom-models.stt-b-local` 
    rm ~/Library/LaunchAgents/com.custom-models.stt-b-local.plist ~/Library/LaunchAgents/com.custom-models.stt-b-tunnel.plist
    ```
 
-4. In the deploy clone: `local-mac/mac.py doctor`, then `local-mac/mac.py tunnel install`, then `local-mac/mac.py deploy`.
+4. In the deploy clone: `local-mac/mac.py doctor`, then `local-mac/mac.py tunnel install` (not with a system daemon, see "Setup on a new Mac", step 4), then `local-mac/mac.py deploy`.
 5. Check with `local-mac/mac.py status` and a call through the tunnel.
 
 ## Commands
@@ -114,7 +114,7 @@ Run `local-mac/mac.py <command>` from the root of a clone. "Deploy clone" means 
 7. Restart the gateway when the Caddyfile text changed, `local-mac/` changed, a model stopped or started, or the gateway is not loaded.
 8. Pass: write the SHA to `.local/deployed-sha`, exit 0.
 
-A failure in steps 4 to 7 rolls back: `git checkout --detach <deployed-sha>`, then the old `mac.py` reconciles every model that the failed attempt stopped, started or restarted, and restarts the gateway. The deploy then exits 1. A roll back that fails prints the models that are not healthy, keeps `deployed-sha` and exits 1. Every step goes to the terminal and to `.local/logs/deploy.log`.
+A failure before any change on the Mac (for example the step 4 check, or an `install` hook) only checks out `<deployed-sha>` again and exits 1. A later failure rolls back: `git checkout --detach <deployed-sha>`, then the old `mac.py` reconciles every model that the failed attempt stopped, started or restarted, and restarts the gateway. The deploy then exits 1. A roll back that fails prints the models that are not healthy, keeps `deployed-sha` and exits 1. Every step goes to the terminal and to `.local/logs/deploy.log`.
 
 ## Add a model
 

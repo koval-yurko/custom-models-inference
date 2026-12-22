@@ -311,7 +311,9 @@ def cmd_status() -> int:
         print(f"{m['name']}: serve {str(m.get('serve', False)).lower()}, {state_text(m['name'])}, "
               f"port {m['port']}, health {health_code(m['port'], m['health'])}")
     print(f"gateway: {state_text('gateway')}, port {GATEWAY_PORT}, health {health_code(GATEWAY_PORT, '/gateway/health')}")
-    print(f"tunnel: {state_text('tunnel')}")
+    other = "" if agent_loaded(label("tunnel")) else subprocess.run(["pgrep", "-x", "cloudflared"], capture_output=True,
+                                                                     text=True).stdout.split()
+    print(f"tunnel: {state_text('tunnel')}" + (f" (a cloudflared outside mac.py runs: pid {', '.join(other)})" if other else ""))
     print(f"runner: {state_text('runner')}")
     sha = LOCAL / "deployed-sha"
     print(f"deployed-sha: {sha.read_text().strip() if sha.exists() else 'none'}")
@@ -570,7 +572,7 @@ def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
         r = git("diff", "--name-only", from_sha, sha)
         files, first = (r.stdout.split(), False) if r.returncode == 0 else ([], True)  # unknown SHA: as a first deploy
     changed = set(force) if rollback else changed_models(models, files, first) | set(force)
-    touched = []
+    touched, gateway_touched = [], False
     try:
         errors = validate(models, ROOT, memory_limit())
         if errors:
@@ -603,6 +605,7 @@ def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
         if (text_changed or first or rollback or stop or start or not agent_loaded(label("gateway"))
                 or any(f.startswith("local-mac/") for f in files)):
             step("gateway: reload")
+            gateway_touched = True
             if not gateway_reload(models):
                 raise Failure(f"gateway: not healthy. Log: {GATEWAY_LOG}")
     except (Exception, SystemExit) as e:  # a hook can sys.exit with a message
@@ -613,6 +616,11 @@ def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
             return 1
         if first and not from_sha:
             step("no deployed SHA to roll back to")
+            return 1
+        if not touched and not gateway_touched:  # failed before any change: only go back to the old commit
+            r = git("checkout", "--detach", from_sha)
+            step(f"nothing changed on the Mac. Back to {from_sha}" + ("" if r.returncode == 0 else
+                 f", but git checkout failed: {r.stderr.strip()}") + ". The deploy failed.")
             return 1
         step(f"roll back to {from_sha}")
         r = git("checkout", "--detach", from_sha)

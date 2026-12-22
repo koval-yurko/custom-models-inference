@@ -313,12 +313,20 @@ class Deploy(unittest.TestCase):
         self.assertEqual((self.tmp / "deployed-sha").read_text(), "old\n")
         self.exec_mac.assert_not_called()
 
+    def test_failure_before_any_change_does_not_roll_back(self):
+        self.loaded = {"a", "b", "gateway"}
+        with mock.patch.dict(os.environ, {"MAC_MEMORY_GB": "1"}):
+            self.assertEqual(m.cmd_apply("new", "old", set(), False), 1)
+        self.assertIn(("checkout", "--detach", "old"), self.git_calls)
+        self.exec_mac.assert_not_called()
+        self.assertEqual(self.agent_calls, [])
+
     def test_hook_exit_is_a_failure(self):
         self.loaded = {"a", "b", "gateway"}
         self.files = "deployments/a/x.py\n"
         with mock.patch.object(m, "hooks", return_value=mock.Mock(install=mock.Mock(side_effect=SystemExit("no token")))):
             self.assertEqual(m.cmd_apply("new", "old", set(), False), 1)
-        self.exec_mac.assert_called_once()
+        self.exec_mac.assert_not_called()  # install failed before any change
 
 
 if __name__ == "__main__":
