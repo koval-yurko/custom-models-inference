@@ -1,6 +1,6 @@
 {
   "name": "stt-b",
-  "serve": false,
+  "serve": true,
   "default": true,
   "port": 8688,
   "memory_gb": 5,
