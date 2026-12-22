@@ -1,6 +1,6 @@
 # Research 19: Several models on the local Mac, with 1 local gateway, launchd start and stop from 1 CLI, and automatic deploy by a self-hosted GitHub Actions runner
 
-- Status: decided, not built. All local models are loaded at the same time. Decided: B (self-hosted runner), E1 (`push` to `master` with `paths`), K1 (no `pull_request` trigger, approval for outside contributors, same macOS user), D2 (fixed deploy clone), F1 (roll back on a failed check), L1 (runner LaunchAgent from the Mac CLI), S4 (shared `local-mac/` plus 1 per model), W1 (`model.json` with `serve`), P1 (1 LaunchAgent per model, 1 CLI), G2 (Caddy, key from an env file). A build card uses the decided options.
+- Status: decided and built (PR 10 and PR 11, 2026-12-22). All 9 gates ran: 7 pass, gates 8 and 9 pass in part (see "Evidence"). All local models are loaded at the same time. Decided: B (self-hosted runner), E1 (`push` to `master` with `paths`), K1 (no `pull_request` trigger, approval for outside contributors, same macOS user), D2 (fixed deploy clone), F1 (roll back on a failed check), L1 (runner LaunchAgent from the Mac CLI), S4 (shared `local-mac/` plus 1 per model), W1 (`model.json` with `serve`), P1 (1 LaunchAgent per model, 1 CLI), G2 (Caddy, key from an env file). A build card uses the decided options.
 - Date: 2026-12-22.
 - Cost of this research: $0 (web research and a code read, no run).
 
@@ -559,6 +559,22 @@ The developer Mac (Apple Silicon, 48 GB). The deploy clone is `~/custom-models-m
 | 9. Split | The Python steps of `./scripts/check.py` pass. The Terraform steps did not run: `terraform` is not installed on this Mac | Partly |
 
 Gates 1, 2, 5 and 8 are for PR 2 (runner and workflow).
+
+### Evidence (PR 2, the workflow on the Mac, 2026-12-22)
+
+The runner `custom-models-mac` (label `local-mac`) runs from `local-mac/actions-runner/runner/` of the deploy clone. Every gate below used a real merge to `master` through a small pull request (PR 12 to PR 17), and the workflow `local-mac.yml` ran `mac.py deploy` on the Mac. The job-started guard accepted each job ("push by koval-yurko on master").
+
+| Gate | Result | Pass/fail |
+|---|---|---|
+| 1. Fork approval setting | The repo setting was "Require approval for all external contributors" (`all_external_contributors`) before the runner registered | Pass |
+| First run | The merge of PR 11: a green job. Only `local-mac/` changed, so only the gateway reloaded. STT-B did not restart | Pass |
+| 2. Paths filter | PR 12 (docs only) started no job. PR 13 (a note in `speech_engine/`) started a green job that restarted only STT-B. The gateway did not restart | Pass |
+| 3. Deploy | PR 15 (a change in `whisper_engine/`, and the revert of PR 14): a green job, STT-B restarted, the test found 2 speakers, and `status` showed the new SHA | Pass |
+| 4. Roll back | PR 14 (the STT-B start broken on the Mac, `health_timeout_s` 30): a red job. The health wait failed after 30 s. The roll back restarted STT-B on the old SHA, its test passed, and STT-B answered `200`. `deployed-sha` did not change | Pass |
+| 5. Stop by merge | PR 16 (`"serve": false`): a green job stopped the STT-B agent and deleted its plist. The gateway lost the STT-B route (`404`). After a logout and login, STT-B was still stopped. PR 17 (`"serve": true`) started it again with a green job | Pass |
+| 8. Start after login | After a logout and login (not a reboot): the gateway and the runner came back with new process IDs and no manual step, and the runner was online on GitHub. The tunnel daemon did not stop, because it is a system daemon (it has run since a boot on 2026-12-13). STT-B was stopped at that time (gate 5), so its own start at login is not tested. Its agent has the same `RunAtLoad` and `KeepAlive` as the gateway | Partly |
+
+A logout and login unloads and loads every LaunchAgent of the user, the same as a reboot does. A reboot adds only the start of the system tunnel daemon.
 
 Found on the Mac: the tunnel runs as the system daemon `com.cloudflare.cloudflared` (`cloudflared service install`, token in `/Library/Application Support`), not as a LaunchAgent. Its public hostname for STT-B already points to `http://127.0.0.1:8687`. The developer kept the daemon, so `mac.py tunnel install` did not run. The daemon also runs before a login.
 
