@@ -1,4 +1,4 @@
-"""The speaker library of the Mac run (SPEAKERS_DIR, set by scripts/stt-b-local.py). It is separate from the cloud
+"""The speaker library of the Mac run (SPEAKERS_DIR, set by deployments/stt-b-whisper-turbo-fastapi/local-mac/model.py). It is separate from the cloud
 library of STT-A (gs://<project>-stt-audio/speakers/), and starts empty. The paths and JSON are those of the STT API
 (stt_api/speakers.py), so a live client calls the same routes. 2 differences: a sample upload sends the clip in the
 body (no files flow, no signed URL), and the audio route answers with the WAV itself.
