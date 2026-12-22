@@ -1,0 +1,25 @@
+# Deploy to the local Mac (local-mac/README.md, "How a merge deploys").
+# The job runs on the self-hosted runner of the developer Mac. It has no checkout step and no secret:
+# it runs mac.py of the deploy clone, which checks out the merge commit itself.
+# paths: the watch lists of every deployments/*/local-mac/model.json, plus 2 fixed entries.
+# scripts/check.py (local-mac tests) fails when this list and the watch lists differ.
+name: local-mac
+on:
+  push:
+    branches: [master]
+    paths:
+      - "deployments/stt-a-qwen3-asr-diar/services/speech_engine/**"
+      - "deployments/stt-b-whisper-turbo-fastapi/local-mac/**"
+      - "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/**"
+      - "local-mac/**"
+      - ".github/workflows/local-mac.yml"
+  workflow_dispatch:
+concurrency: { group: local-mac, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  deploy:
+    runs-on: [self-hosted, macOS, ARM64, local-mac]
+    timeout-minutes: 30
+    steps:
+      - name: mac.py deploy
+        run: '"${MAC_DEPLOY_DIR:-$HOME/custom-models-mac}/local-mac/mac.py" deploy "$GITHUB_SHA"'

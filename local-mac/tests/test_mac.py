@@ -209,6 +209,77 @@ class Tunnel(unittest.TestCase):
         st.assert_not_called()
 
 
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.text = (m.ROOT / m.WORKFLOW).read_text()
+
+    def test_workflow_paths_match_watch_lists(self):
+        self.assertEqual(sorted(m.workflow_paths(self.text)), m.expected_paths(m.load_models(m.ROOT)))
+
+    def test_workflow_is_safe(self):
+        for bad in ("pull_request", "secrets.", "actions/checkout"):
+            self.assertNotIn(bad, self.text)
+        for good in ("branches: [master]", "workflow_dispatch", "cancel-in-progress: false", "contents: read",
+                     "[self-hosted, macOS, ARM64, local-mac]", 'deploy "$GITHUB_SHA"'):
+            self.assertIn(good, self.text)
+
+    def test_workflow_paths_parser(self):
+        text = 'on:\n  push:\n    paths:\n      - "a/**"\n      - "b.yml"\n  workflow_dispatch:\n'
+        self.assertEqual(m.workflow_paths(text), ["a/**", "b.yml"])
+        self.assertEqual(m.workflow_paths("on: push\n"), [])
+        self.assertEqual(m.expected_paths([{"watch": ["x/", "y"]}]), [m.WORKFLOW, "local-mac/**", "x/**", "y/**"])
+
+
+class Runner(unittest.TestCase):
+    GOOD = {"GITHUB_REPOSITORY": "koval-yurko/custom-models-inference", "GITHUB_REF": "refs/heads/master",
+            "GITHUB_WORKFLOW_REF": "koval-yurko/custom-models-inference/.github/workflows/local-mac.yml@refs/heads/master",
+            "GITHUB_EVENT_NAME": "push", "GITHUB_ACTOR": "koval-yurko", "GITHUB_TRIGGERING_ACTOR": "koval-yurko"}
+
+    def test_install_writes_the_runner_plist(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "RUNNER_DIR", Path(d) / "runner"), \
+                mock.patch.object(m, "AGENTS", Path(d) / "agents"), mock.patch.object(m, "require_deploy_clone"), \
+                mock.patch.object(m, "RUNNER_LOG", Path(d) / "runner.log"), \
+                mock.patch.object(m, "launchctl", side_effect=[done(113), done(0)]), mock.patch("builtins.print"):
+            (Path(d) / "runner").mkdir()
+            (Path(d) / "runner" / ".runner").write_text("{}")
+            (Path(d) / "runner" / "runsvc.sh").write_text("")
+            self.assertEqual(m.cmd_runner("install"), 0)
+            p = plistlib.loads((Path(d) / "agents" / "com.custom-models.runner.plist").read_bytes())
+        self.assertEqual(p["ProgramArguments"], [f"{d}/runner/runsvc.sh"])
+        self.assertEqual(p["WorkingDirectory"], f"{d}/runner")
+        self.assertEqual(p["EnvironmentVariables"]["ACTIONS_RUNNER_SVC"], "1")
+
+    def test_runner_folder_is_nested_and_ignored(self):
+        self.assertEqual(m.RUNNER_DIR, m.ROOT / "local-mac" / "actions-runner" / "runner")
+        self.assertIn("local-mac/actions-runner/runner/", (m.ROOT / ".gitignore").read_text().splitlines())
+
+    def test_install_needs_registration(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "RUNNER_DIR", Path(d)), \
+                mock.patch.object(m, "require_deploy_clone"), mock.patch.object(m, "agent_start") as st, \
+                mock.patch("builtins.print"):
+            self.assertEqual(m.cmd_runner("install"), 2)
+        st.assert_not_called()
+
+    def test_guard_accepts_only_the_owner_deploy_workflow_on_master(self):
+        self.assertEqual(m.guard_problems(self.GOOD), [])
+        self.assertEqual(m.guard_problems({**self.GOOD, "GITHUB_EVENT_NAME": "workflow_dispatch"}), [])
+        for k, v in (("GITHUB_REPOSITORY", "someone/fork"), ("GITHUB_REF", "refs/heads/x"),
+                     ("GITHUB_WORKFLOW_REF", "koval-yurko/custom-models-inference/.github/workflows/evil.yml@refs/heads/master"),
+                     ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_ACTOR", "other"), ("GITHUB_TRIGGERING_ACTOR", "other")):
+            self.assertTrue(m.guard_problems({**self.GOOD, k: v}), k)
+        self.assertTrue(m.guard_problems({}))
+
+    def test_hook_runs_the_guard_like_the_runner(self):
+        hook = m.ROOT / "local-mac" / "actions-runner" / "job-started.sh"
+        env = {"PATH": os.environ["PATH"], "MAC_DEPLOY_DIR": "/nowhere"}
+        ok = subprocess.run(["/bin/bash", "-e", str(hook)], env={**env, **self.GOOD}, capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        bad = subprocess.run(["/bin/bash", "-e", str(hook)], env={**env, **self.GOOD, "GITHUB_REF": "refs/heads/x"},
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("refused: not the master branch", bad.stderr)
+
+
 class Deploy(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

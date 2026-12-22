@@ -137,6 +137,8 @@ Each hook is a plain function that gets `ctx`: `ctx.repo` (deploy clone root), `
 | `runner install\|status\|uninstall` | 2 | The LaunchAgent `com.custom-models.runner` for `~/actions-runner/run.sh` |
 | `uninstall [<model>]` | 1 | Stop and delete the files of 1 model, or of the whole Mac run |
 
+Note (2026-12-22, PR 2, developer request): the runner lives in `local-mac/actions-runner/runner/` of the deploy clone (git-ignored), like the runners of the other repos on the Mac, not in `~/actions-runner/`. `mac.py runner register` downloads and registers it, the agent starts `runsvc.sh` (with `ACTIONS_RUNNER_SVC=1`), and a job-started hook (`local-mac/actions-runner/job-started.sh` -> `mac.py runner guard`) refuses every job that is not the owner's `local-mac.yml` run on `master`. No `caffeinate`. See `local-mac/README.md`, "Runner".
+
 launchd rules (all 12 rules of question 9 apply). The main ones:
 
 - Labels: `com.custom-models.<model>`, `com.custom-models.gateway`, `com.custom-models.tunnel`, `com.custom-models.runner`. Domain `gui/<uid>`.

@@ -59,6 +59,57 @@ MAC_DEPLOY_DIR=/Users/<you>/custom-models-mac
 6. Run `local-mac/mac.py tunnel install` (not with a system daemon, see step 4), then `local-mac/mac.py deploy`. The first deploy installs every served model, starts it, runs its test and starts the gateway. The first STT-B install downloads about 5 GB.
 7. Check: `local-mac/mac.py status`, then a call through the tunnel (see the README of the model).
 
+## How a merge deploys
+
+```mermaid
+flowchart LR
+    M["merge to master"] -->|"a watch path,<br/>local-mac/ or the workflow changed"| W["workflow local-mac.yml<br/>(GitHub)"]
+    W -->|"job"| R["runner on the Mac<br/>com.custom-models.runner"]
+    R --> D["mac.py deploy &lt;sha&gt;<br/>in the deploy clone"]
+```
+
+1. A merge to `master` changes a path in the `paths` list of `.github/workflows/local-mac.yml`. The list holds every `watch` path of the `model.json` files (as `<folder>**`), `local-mac/**` and the workflow file. A docs-only merge starts no job.
+2. GitHub gives the job to the runner with the labels `self-hosted`, `macOS`, `ARM64`, `local-mac`.
+3. The job runs `"${MAC_DEPLOY_DIR:-$HOME/custom-models-mac}/local-mac/mac.py" deploy "$GITHUB_SHA"`. It has no checkout step and no secret. `deploy` fetches `master`, checks out the merge commit and reconciles the Mac (section "`deploy`"). Only the changed models restart.
+4. A failed deploy rolls back and makes the job red. GitHub sends its normal failure message.
+
+Jobs run 1 at a time (`concurrency: local-mac`, no cancel). To deploy again by hand, run the workflow from the **Actions** tab (`workflow_dispatch`) on `master`, or run `local-mac/mac.py deploy` in the deploy clone.
+
+When you add a model or change a `watch` list, change the `paths` list in the same commit. The `local-mac` tests (`./scripts/check.py`) fail when they differ.
+
+The Mac must be awake and logged in for the job to run. A queued job waits for the runner for up to 24 hours, then GitHub cancels it. Then run the workflow again by hand.
+
+## Runner
+
+A self-hosted GitHub Actions runner on the Mac runs the deploy workflow (section "How a merge deploys"). It connects out to GitHub, so no port opens. It runs as the agent `com.custom-models.runner` from a folder inside the deploy clone, like the runners of the other repos on this Mac:
+
+| Path | Holds |
+|---|---|
+| `local-mac/actions-runner/job-started.sh` | The job-started hook (in git). 1 line: it runs `mac.py runner guard` |
+| `local-mac/actions-runner/runner/` | The runner program, its credentials, `.env`, `.path` and its work folder `_work/` (git-ignored). Do not run `git clean -x` in the deploy clone |
+
+### Register the runner
+
+1. Turn on the fork approval setting first. The repo is public. On GitHub, open the repo **Settings**, **Actions**, **General**. Under "Approval for running fork pull request workflows from contributors", select **Require approval for all external contributors**. Save.
+2. In the deploy clone, run `local-mac/mac.py runner register`. It:
+   - downloads the latest runner for macOS ARM64 to `local-mac/actions-runner/runner/` and checks its SHA-256 against the release notes,
+   - gets a one-time registration token with `gh` (never printed; without `gh`, it asks you to type the token from **Settings**, **Actions**, **Runners**, **New self-hosted runner**),
+   - runs `config.sh` with the name `custom-models-mac` and the label `local-mac`,
+   - makes the credential files readable only by you, copies `runsvc.sh`, and writes the hook path to the runner `.env` and the `PATH` to `.path`.
+3. Run `local-mac/mac.py runner install`. The agent starts `runsvc.sh` with `ACTIONS_RUNNER_SVC=1`, so a runner self-update restarts it in place. `local-mac/mac.py runner status` and `status` show the agent. The log is `.local/logs/runner.log`.
+
+After GitHub removed the runner (14 days offline), run `local-mac/mac.py runner register --replace`, then `runner install`.
+
+The runner has the labels `self-hosted`, `macOS`, `ARM64` and `local-mac`. To remove it: `local-mac/mac.py runner uninstall`, then remove the runner on GitHub (or run `./config.sh remove --token <token>` in `local-mac/actions-runner/runner/`).
+
+### Who can use the runner
+
+1. The fork approval setting (above): a pull request from a fork runs no workflow until you approve it.
+2. The workflow: it runs only on a push to `master` and on `workflow_dispatch`. It has no `pull_request` trigger, no checkout and no secret.
+3. The hook: before each job, the runner runs `job-started.sh`, which runs `mac.py runner guard`. The job fails before its first step unless the repo is `koval-yurko/custom-models-inference`, the ref is `master`, the workflow is `.github/workflows/local-mac.yml` on `master`, the event is `push` or `workflow_dispatch`, and the actor and the triggering actor are `koval-yurko`. A push can change a workflow file, but it cannot change this check: the check changes only when the deploy clone checks out a new commit.
+
+The Mac must be awake for a job to run. The runner does not keep the Mac awake.
+
 ## Move from the old run (`scripts/stt-b-local.py`)
 
 The old run used the developer clone, the agent `com.custom-models.stt-b-local` (the engine on 8687, with its own key check) and `com.custom-models.stt-b-tunnel`. The new run keeps the tunnel origin (`http://127.0.0.1:8687`), the hostname and the key.
@@ -100,6 +151,8 @@ Run `local-mac/mac.py <command>` from the root of a clone. "Deploy clone" means 
 | `deploy [<sha>]` | Reconciles the Mac to a commit (default: `HEAD`). See below | Yes |
 | `gateway reload` | Writes `.local/Caddyfile`, starts or restarts the gateway agent, waits for `/gateway/health` | Yes |
 | `gateway run` | Caddy in the foreground (the agent runs this) | No |
+| `runner register [--replace]\|install\|status\|uninstall` | The GitHub runner in `local-mac/actions-runner/runner/` (section "Runner"). `install` exits 2 when the runner is not registered | Yes (not `status`) |
+| `runner guard` | The job check that the runner hook runs. Exit 1 refuses the job | No |
 | `tunnel install\|status\|uninstall` | The agent of `cloudflared`. The token goes in its environment, not in the plist or in `ps` | Yes (not `status`) |
 | `uninstall [<model>]` | Stops 1 model and deletes `.local/<model>/`. With no model: every agent, then `.local/` | Yes |
 
@@ -135,5 +188,6 @@ A failure before any change on the Mac (for example the step 4 check, or an `ins
    - `install(ctx) -> int`: makes the venv and gets the weights. Skips what exists. 0 = pass.
    - `command(ctx) -> (argv, env)`: the server argv and its full environment. Pass only an allow-list (`PATH`, `HOME`), never a `.env` secret. The server must bind to `127.0.0.1:<ctx.port>` and must not check a key.
    - `test(ctx) -> int`: a real call to `127.0.0.1:<ctx.port>`. 0 = pass.
-4. Run `./scripts/check.py`. It runs the tests of the new folder and checks the `model.json` files.
-5. Merge, then run `local-mac/mac.py deploy` in the deploy clone.
+4. Add each `watch` path, as `<folder>**`, to the `paths` list of `.github/workflows/local-mac.yml`.
+5. Run `./scripts/check.py`. It runs the tests of the new folder, checks the `model.json` files, and checks that the workflow `paths` match the `watch` lists.
+6. Merge. The workflow deploys the new model.

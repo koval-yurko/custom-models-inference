@@ -93,12 +93,12 @@ def label(name: str) -> str:
     return PREFIX + name
 
 
-def plist(label: str, args: list[str], log: Path, workdir: Path) -> bytes:
+def plist(label: str, args: list[str], log: Path, workdir: Path, env: Mapping[str, str] | None = None) -> bytes:
     # No secret here: the agent runs a subcommand that loads .env itself.
     return plistlib.dumps({
         "Label": label, "ProgramArguments": list(args), "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
         "ExitTimeOut": 30, "StandardOutPath": str(log), "StandardErrorPath": str(log),
-        "WorkingDirectory": str(workdir), "EnvironmentVariables": {"PATH": PATH}})
+        "WorkingDirectory": str(workdir), "EnvironmentVariables": {"PATH": PATH, **(env or {})}})
 
 
 def launchctl(*args) -> subprocess.CompletedProcess:
@@ -114,12 +114,13 @@ def agent_loaded(label: str) -> bool:
     return launchctl("print", domain(label)).returncode == 0
 
 
-def agent_start(label: str, args: list[str], log: Path) -> None:
+def agent_start(label: str, args: list[str], log: Path, workdir: Path | None = None,
+                env: Mapping[str, str] | None = None) -> None:
     """Write the plist and bootstrap it. Nothing to do when the agent is loaded already."""
     log.parent.mkdir(parents=True, exist_ok=True)
     f = AGENTS / f"{label}.plist"
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(plist(label, args, log, ROOT))
+    f.write_bytes(plist(label, args, log, workdir or ROOT, env))
     if agent_loaded(label):
         return
     r = launchctl("bootstrap", domain(), str(f))
@@ -637,6 +638,150 @@ def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
     return 0
 
 
+WORKFLOW = ".github/workflows/local-mac.yml"
+
+
+def workflow_paths(text: str) -> list[str]:
+    """The quoted items of the `paths:` block list of the workflow (no YAML reader in the standard library)."""
+    lines = text.splitlines()
+    start = next((i for i, x in enumerate(lines) if x.strip() == "paths:"), None)
+    if start is None:
+        return []
+    out = []
+    for x in lines[start + 1:]:
+        m = re.match(r'^\s*-\s*"([^"]+)"\s*$', x)
+        if not m:
+            break
+        out.append(m.group(1))
+    return out
+
+
+def expected_paths(models: list[dict]) -> list[str]:
+    """Each watch folder as <folder>**, plus local-mac/** and the workflow file. Sorted."""
+    return sorted({w.rstrip("/") + "/**" for m in models for w in m.get("watch", [])} | {"local-mac/**", WORKFLOW})
+
+
+REPO = "koval-yurko/custom-models-inference"
+OWNER = "koval-yurko"
+RUNNER_HOME = ROOT / "local-mac" / "actions-runner"  # the hook, in git
+RUNNER_DIR = RUNNER_HOME / "runner"  # the runner program, its credentials and its work folder (git-ignored)
+RUNNER_NAME = "custom-models-mac"
+RUNNER_LOG = LOCAL / "logs" / "runner.log"
+
+
+def guard_problems(env: Mapping[str, str]) -> list[str]:
+    """Why the runner must refuse a job; empty = accept. Only the owner's deploy workflow on master may run here.
+    The workflow file can change with a push, this check only with a pull into the deploy clone."""
+    problems = []
+    if env.get("GITHUB_REPOSITORY") != REPO:
+        problems.append(f"not {REPO}")
+    if env.get("GITHUB_REF") != "refs/heads/master":
+        problems.append("not the master branch")
+    if env.get("GITHUB_WORKFLOW_REF") != f"{REPO}/{WORKFLOW}@refs/heads/master":
+        problems.append(f"not {WORKFLOW} on master")
+    if env.get("GITHUB_EVENT_NAME") not in ("push", "workflow_dispatch"):
+        problems.append(f"event {env.get('GITHUB_EVENT_NAME', '?')} is not push or workflow_dispatch")
+    for k in ("GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR"):
+        if env.get(k) != OWNER:
+            problems.append(f"{k} is not {OWNER}")
+    return problems
+
+
+def runner_download() -> None:
+    """The latest runner for macOS ARM64 to RUNNER_DIR, checked against the SHA-256 in its release notes."""
+    with urllib.request.urlopen("https://api.github.com/repos/actions/runner/releases/latest", timeout=30) as r:
+        release = json.load(r)
+    version = release["tag_name"].lstrip("v")
+    m = re.search(r"<!-- BEGIN SHA osx-arm64 -->([0-9a-f]{64})<!-- END SHA osx-arm64 -->", release.get("body", ""))
+    if not m:
+        sys.exit("could not read the SHA-256 of the osx-arm64 runner from the release notes")
+    archive = RUNNER_DIR / f"actions-runner-osx-arm64-{version}.tar.gz"
+    RUNNER_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"runner: download {archive.name}", flush=True)
+    urllib.request.urlretrieve(f"https://github.com/actions/runner/releases/download/v{version}/{archive.name}", archive)
+    import hashlib
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if actual != m.group(1):
+        archive.unlink()
+        sys.exit(f"SHA-256 mismatch for {archive.name}: got {actual}, the release notes say {m.group(1)}")
+    subprocess.run(["tar", "-xzf", str(archive), "-C", str(RUNNER_DIR)], check=True)
+    archive.unlink()
+    print(f"runner: unpacked {version} (SHA-256 checked)")
+
+
+def registration_token() -> str:
+    """A one-time registration token from `gh` (never printed), else typed in by hand."""
+    if shutil.which("gh"):
+        r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{REPO}/actions/runners/registration-token", "--jq", ".token"],
+                           capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+        print("gh could not make a registration token; type it in by hand", file=sys.stderr)
+    import getpass
+    return getpass.getpass("Registration token (repo Settings > Actions > Runners > New self-hosted runner): ").strip()
+
+
+def runner_register(replace: bool) -> int:
+    if not (RUNNER_DIR / "config.sh").exists():
+        runner_download()
+    if not (RUNNER_DIR / ".runner").exists() or replace:
+        token = registration_token() or sys.exit("no registration token")
+        if replace:  # config.sh refuses to run while the old registration files exist
+            for f in (".runner", ".credentials", ".credentials_rsaparams"):
+                (RUNNER_DIR / f).unlink(missing_ok=True)
+        r = subprocess.run(["./config.sh", "--url", f"https://github.com/{REPO}", "--token", token, "--name", RUNNER_NAME,
+                            "--labels", "local-mac", "--work", "_work", "--unattended", "--replace"], cwd=RUNNER_DIR)
+        if r.returncode:
+            return 1
+    else:
+        print(f"runner: already registered (use --replace to register again)")
+    for f in (".credentials", ".credentials_rsaparams"):  # config.sh makes them readable by every user
+        if (RUNNER_DIR / f).exists():
+            os.chmod(RUNNER_DIR / f, 0o600)
+    # The plist starts runsvc.sh, the file that `svc.sh install` would copy. Copied each time, for a self-updated runner.
+    shutil.copyfile(RUNNER_DIR / "bin" / "runsvc.sh", RUNNER_DIR / "runsvc.sh")
+    os.chmod(RUNNER_DIR / "runsvc.sh", 0o755)
+    # The runner reads .env and .path of its folder at start. Keep the lines that config.sh wrote.
+    own = {"ACTIONS_RUNNER_HOOK_JOB_STARTED": str(RUNNER_HOME / "job-started.sh")}
+    env_file = RUNNER_DIR / ".env"
+    lines = [x for x in (env_file.read_text().splitlines() if env_file.exists() else []) if x.split("=", 1)[0] not in own]
+    env_file.write_text("\n".join([*lines, *(f"{k}={v}" for k, v in own.items())]) + "\n")
+    (RUNNER_DIR / ".path").write_text(PATH + "\n")
+    print(f"runner: registered as {RUNNER_NAME} with the label local-mac. Next: local-mac/mac.py runner install")
+    return 0
+
+
+def cmd_runner(action: str, replace: bool = False) -> int:
+    """The self-hosted GitHub runner as the agent com.custom-models.runner (local-mac/README.md, "Runner")."""
+    if action == "guard":
+        problems = guard_problems(os.environ)
+        for p in problems:
+            print(f"[runner-guard] refused: {p}", file=sys.stderr)
+        if not problems:
+            print(f"[runner-guard] accepted: {os.environ['GITHUB_EVENT_NAME']} by {OWNER} on master")
+        return 1 if problems else 0
+    if action == "status":
+        print(f"runner: {state_text('runner')}, folder {RUNNER_DIR}"
+              + ("" if (RUNNER_DIR / ".runner").exists() else " (not registered: run `mac.py runner register`)"))
+        return 0 if agent_loaded(label("runner")) else 1
+    require_deploy_clone()
+    if action == "register":
+        return runner_register(replace)
+    if action == "uninstall":
+        agent_stop(label("runner"))
+        print("runner: removed. The registration on GitHub stays: remove it there, or run"
+              f" `./config.sh remove --token <token>` in {RUNNER_DIR}")
+        return 0
+    if not (RUNNER_DIR / ".runner").exists() or not (RUNNER_DIR / "runsvc.sh").exists():
+        print(f"the runner in {RUNNER_DIR} is not registered: run `local-mac/mac.py runner register` first."
+              " See local-mac/README.md, \"Runner\".", file=sys.stderr)
+        return 2
+    # ACTIONS_RUNNER_SVC=1 (as the runner's own plist template): a self-update restarts the runner in place.
+    agent_start(label("runner"), [str(RUNNER_DIR / "runsvc.sh")], RUNNER_LOG, RUNNER_DIR, {"ACTIONS_RUNNER_SVC": "1"})
+    print(f"runner: loaded. Log: {RUNNER_LOG}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -674,6 +819,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--from", dest="from_sha", default="")
     c.add_argument("--force", default="")
     c.add_argument("--rollback", action="store_true")
+    c = add("runner", lambda a: cmd_runner(a.action, a.replace),
+            "the self-hosted GitHub runner: register, install (agent), status, uninstall, guard (the job hook runs this)")
+    c.add_argument("action", choices=["register", "install", "status", "uninstall", "guard"])
+    c.add_argument("--replace", action="store_true", help="register again, for example after GitHub removed the runner")
     add("uninstall", lambda a: cmd_uninstall(a.model), "remove 1 model, or the whole Mac run", optional_model=True)
     return p
 

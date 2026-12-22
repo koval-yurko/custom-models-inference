@@ -344,6 +344,8 @@ Manual steps for the runner (in `local-mac/README.md`):
 3. Set the fork approval setting of question 3.
 4. Run `mac.py runner install`.
 
+Note (2026-12-22, PR 2, developer request): the runner lives in `local-mac/actions-runner/runner/` of the deploy clone (git-ignored), like the runners of the other repos on the Mac, not in `~/actions-runner/`. `mac.py runner register` downloads and registers it, the agent starts `runsvc.sh` (with `ACTIONS_RUNNER_SVC=1`), and a job-started hook (`local-mac/actions-runner/job-started.sh` -> `mac.py runner guard`) refuses every job that is not the owner's `local-mac.yml` run on `master`. No `caffeinate`. See `local-mac/README.md`, "Runner".
+
 ### Decision: option L1
 
 **Status: decided. The runner is a LaunchAgent that the Mac CLI makes.**

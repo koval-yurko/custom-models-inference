@@ -60,3 +60,5 @@ ui/public/api/
 
 # Local Mac run (local-mac/mac.py): state, venvs, weights, data, logs
 .local/
+# The GitHub runner program, its credentials and work folder (local-mac/README.md, "Runner")
+local-mac/actions-runner/runner/
