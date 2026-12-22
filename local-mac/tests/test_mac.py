@@ -150,5 +150,37 @@ class Commands(unittest.TestCase):
         self.assertIn("deployed-sha: none", text)
 
 
+class GatewayConfig(unittest.TestCase):
+    def test_caddyfile_routes_and_no_key(self):
+        t = m.caddyfile([{"name": "stt-b", "port": 8688, "serve": True, "default": True},
+                         {"name": "x", "port": 8690, "serve": False, "default": False}])
+        for s in ("admin off", "persist_config off", "bind 127.0.0.1", ":8687", "{env.LOCAL_API_KEY}",
+                  "handle_path /stt-b/*", "reverse_proxy 127.0.0.1:8688", "PUT, DELETE", "/stt-b/health"):
+            self.assertIn(s, t)
+        self.assertNotIn("{$LOCAL_API_KEY}", t)
+        self.assertNotIn("8690", t)
+
+    def test_caddyfile_without_served_models(self):
+        self.assertIn("no model", m.caddyfile([{"name": "x", "port": 8690, "serve": False}]))
+
+    def test_gateway_run_env_is_minimal(self):
+        with mock.patch.object(m.os, "execve") as ex, mock.patch.object(m.shutil, "which", return_value="/b/caddy"), \
+                mock.patch.dict(os.environ, {"LOCAL_API_KEY": "secret", "HF_TOKEN": "x"}):
+            m.gateway_run()
+        exe, argv, env = ex.call_args.args
+        self.assertEqual(set(env), {"PATH", "HOME"})
+        self.assertEqual(argv[argv.index("--envfile") + 1], str(m.ROOT / ".env"))
+        self.assertEqual(argv[argv.index("--config") + 1], str(m.ROOT / ".local" / "Caddyfile"))
+
+    def test_gateway_reload_writes_and_restarts(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "CADDYFILE", Path(d) / "Caddyfile"), \
+                mock.patch.object(m, "agent_loaded", return_value=True), mock.patch.object(m, "agent_restart") as rs, \
+                mock.patch.object(m, "wait_healthy", return_value=True) as wh:
+            self.assertTrue(m.gateway_reload([{"name": "a", "port": 9001, "serve": True, "default": True}]))
+            self.assertIn("127.0.0.1:9001", (Path(d) / "Caddyfile").read_text())
+        rs.assert_called_once_with("com.custom-models.gateway")
+        wh.assert_called_once_with(8687, "/gateway/health", 30)
+
+
 if __name__ == "__main__":
     unittest.main()
