@@ -182,5 +182,24 @@ class GatewayConfig(unittest.TestCase):
         wh.assert_called_once_with(8687, "/gateway/health", 30)
 
 
+class Tunnel(unittest.TestCase):
+    def test_run_keeps_the_token_out_of_argv(self):
+        with mock.patch.object(m.os, "execvpe") as ex, mock.patch.object(m.shutil, "which", return_value="/b/cloudflared"), \
+                mock.patch.object(m, "rotate"), mock.patch.dict(os.environ, {"CLOUDFLARE_TUNNEL_TOKEN": "tok", "HF_TOKEN": "x"}):
+            m.cmd_tunnel("run")
+        exe, argv, env = ex.call_args.args
+        self.assertEqual(argv, ["/b/cloudflared", "tunnel", "--no-autoupdate", "run"])
+        self.assertEqual(env["TUNNEL_TOKEN"], "tok")
+        self.assertNotIn("HF_TOKEN", env)
+
+    def test_install_needs_the_token(self):
+        env = {k: v for k, v in os.environ.items() if k != "CLOUDFLARE_TUNNEL_TOKEN"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(m, "require_deploy_clone"), \
+                mock.patch.object(m.shutil, "which", return_value="/b/cloudflared"), \
+                mock.patch.object(m, "agent_start") as st, mock.patch("builtins.print"):
+            self.assertEqual(m.cmd_tunnel("install"), 2)
+        st.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

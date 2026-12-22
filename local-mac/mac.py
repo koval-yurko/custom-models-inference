@@ -450,11 +450,46 @@ def gateway_reload(models: list[dict]) -> bool:
 
 def cmd_gateway(action: str) -> int:
     if action == "run":
-        gateway_run()
+        return gateway_run()
     require_deploy_clone()
     ok = gateway_reload(load_models(ROOT))
     print(f"gateway: {'healthy' if ok else 'not healthy'} on 127.0.0.1:{GATEWAY_PORT}" + ("" if ok else f". Log: {GATEWAY_LOG}"))
     return 0 if ok else 1
+
+
+TUNNEL_LOG = LOCAL / "logs" / "tunnel.log"
+
+
+def cmd_tunnel(action: str) -> int:
+    """cloudflared as the agent com.custom-models.tunnel. The origin (http://127.0.0.1:8687) is set in Cloudflare."""
+    token = os.environ.get("CLOUDFLARE_TUNNEL_TOKEN")
+    exe = shutil.which("cloudflared")
+    if action == "run":
+        if not exe or not token:
+            print("cloudflared or CLOUDFLARE_TUNNEL_TOKEN is missing", file=sys.stderr)
+            return 2
+        rotate(TUNNEL_LOG)
+        # The token goes in the environment, not in argv, so `ps` does not show it.
+        return os.execvpe(exe, [exe, "tunnel", "--no-autoupdate", "run"],
+                   {"PATH": os.environ.get("PATH", PATH), "HOME": os.environ.get("HOME", str(Path.home())),
+                    "TUNNEL_TOKEN": token})
+    if action == "status":
+        print(f"tunnel: {state_text('tunnel')}")
+        return 0 if agent_loaded(label("tunnel")) else 1
+    require_deploy_clone()
+    if action == "uninstall":
+        agent_stop(label("tunnel"))
+        print("tunnel: removed")
+        return 0
+    if not exe:
+        print("cloudflared is missing: brew install cloudflared", file=sys.stderr)
+        return 2
+    if not token:
+        print("CLOUDFLARE_TUNNEL_TOKEN is not set in .env", file=sys.stderr)
+        return 2
+    agent_start(label("tunnel"), [str(MAC_PY), "tunnel", "run"], TUNNEL_LOG)
+    print(f"tunnel: loaded. Log: {TUNNEL_LOG}")
+    return 0
 
 
 def parser() -> argparse.ArgumentParser:
@@ -484,6 +519,8 @@ def parser() -> argparse.ArgumentParser:
     add("doctor", lambda a: cmd_doctor(), "read-only checks, with the fix for each failure")
     c = add("gateway", lambda a: cmd_gateway(a.action), "Caddy: run (the agent runs this) or reload (rewrite, restart)")
     c.add_argument("action", choices=["run", "reload"])
+    c = add("tunnel", lambda a: cmd_tunnel(a.action), "cloudflared agent: install, run (the agent runs this), status, uninstall")
+    c.add_argument("action", choices=["install", "run", "status", "uninstall"])
     add("uninstall", lambda a: cmd_uninstall(a.model), "remove 1 model, or the whole Mac run", optional_model=True)
     return p
 
