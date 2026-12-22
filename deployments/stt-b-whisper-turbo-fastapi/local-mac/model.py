@@ -135,7 +135,7 @@ def command(ctx) -> tuple[list[str], dict]:
            "MODEL": str(w / "pyannote"), "HF_HUB_OFFLINE": "1",
            "PYTHONPATH": f"{engine(ctx.repo)}:{speech(ctx.repo)}"}
     py = ctx.dir / "venv" / "bin" / "python"
-    return [str(py), "-m", "whisper_engine.gate4_missing"], env
+    return [str(py), "-m", "whisper_engine.main"], env
 
 
 def two_voice_wav(dir: Path) -> Path:
