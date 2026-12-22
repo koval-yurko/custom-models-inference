@@ -1,0 +1,102 @@
+import importlib.util, os, pathlib, plistlib, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+FIX = HERE / "fixtures"
+spec = importlib.util.spec_from_file_location("mac", HERE.parent / "mac.py")
+m = sys.modules["mac"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+def done(code=0, out=""):
+    return subprocess.CompletedProcess([], code, out, "")
+
+
+class Core(unittest.TestCase):
+    def test_load_models_sorted_with_folder(self):
+        ms = m.load_models(FIX)
+        self.assertEqual([x["name"] for x in ms], ["a", "b"])
+        self.assertEqual(ms[0]["folder"], FIX / "deployments/a/local-mac")
+
+    def test_validate_rejects_duplicate_port_gateway_port_two_defaults_missing_watch_and_memory(self):
+        base = {"serve": True, "memory_gb": 5, "health": "/health", "watch": ["deployments/a/"]}
+        a = {**base, "name": "a", "port": 8688, "default": True}
+        self.assertEqual(m.validate([a], FIX, 16), [])
+        self.assertTrue(any("port" in e for e in m.validate([a, {**base, "name": "b", "port": 8688}], FIX, 16)))
+        self.assertTrue(any("8687" in e for e in m.validate([{**a, "port": 8687}], FIX, 16)))
+        self.assertTrue(any("default" in e for e in m.validate([a, {**a, "name": "b", "port": 8689}], FIX, 16)))
+        self.assertTrue(any("default" in e for e in m.validate([{**a, "default": False}], FIX, 16)))
+        self.assertTrue(any("watch" in e for e in m.validate([{**a, "watch": ["nope/"]}], FIX, 16)))
+        self.assertTrue(any("memory" in e for e in m.validate([a], FIX, 4)))
+        self.assertTrue(any("name" in e for e in m.validate([a, {**a, "port": 8689, "default": False}], FIX, 16)))
+        self.assertEqual(m.validate([{**a, "serve": False, "default": False}], FIX, 16), [])  # nothing served
+
+    def test_plist_values_and_no_secret(self):
+        p = plistlib.loads(m.plist("com.custom-models.a", ["/x/mac.py", "run", "a"], Path("/l/server.log"), Path("/r")))
+        self.assertEqual((p["KeepAlive"], p["ThrottleInterval"], p["ExitTimeOut"], p["RunAtLoad"]), (True, 10, 30, True))
+        self.assertEqual(set(p["EnvironmentVariables"]), {"PATH"})
+        self.assertIn("/opt/homebrew/bin", p["EnvironmentVariables"]["PATH"])
+        self.assertEqual((p["ProgramArguments"], p["WorkingDirectory"]), (["/x/mac.py", "run", "a"], "/r"))
+        self.assertEqual((p["StandardOutPath"], p["StandardErrorPath"]), ("/l/server.log", "/l/server.log"))
+
+    def test_hooks_import_by_path(self):
+        h = m.hooks(m.load_models(FIX)[0])
+        self.assertTrue(all(callable(getattr(h, n)) for n in ("install", "command", "test")))
+
+    def test_ctx_for(self):
+        c = m.ctx_for(m.load_models(FIX)[1], Path("/r"))
+        self.assertEqual((c.dir, c.port), (Path("/r/.local/b"), 9002))
+        self.assertEqual(m.ctx_for(m.load_models(FIX)[1], Path("/r"), 9100).port, 9100)
+
+    def test_require_deploy_clone_exits_2_elsewhere(self):
+        with mock.patch.dict(os.environ, {"MAC_DEPLOY_DIR": "/nowhere"}), self.assertRaises(SystemExit) as e:
+            m.require_deploy_clone()
+        self.assertEqual(e.exception.code, 2)
+        with mock.patch.dict(os.environ, {"MAC_DEPLOY_DIR": str(m.ROOT)}):
+            m.require_deploy_clone()  # no exit
+
+    def test_agent_stop_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "AGENTS", Path(d)), \
+                mock.patch.object(m, "launchctl", return_value=done(113)) as lc:
+            m.agent_stop("com.custom-models.a")
+            m.agent_stop("com.custom-models.a")
+        self.assertEqual({c.args[0] for c in lc.call_args_list}, {"print"})  # no bootout, no bootstrap
+
+    def test_agent_start_skips_bootstrap_when_loaded(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "AGENTS", Path(d)), \
+                mock.patch.object(m, "launchctl", return_value=done(0)) as lc:
+            m.agent_start("com.custom-models.a", ["x"], Path(d) / "logs" / "a.log")
+            self.assertTrue((Path(d) / "com.custom-models.a.plist").exists())
+        self.assertEqual([c.args[0] for c in lc.call_args_list], ["print"])
+
+    def test_agent_state_drops_the_env_block(self):
+        out = "gui/501/x = {\n\tstate = running\n\tpid = 42\n\tenvironment = {\n\t\tLOCAL_API_KEY=secret\n\t}\n\tlast exit code = 0\n}"
+        with mock.patch.object(m, "launchctl", return_value=done(0, out)):
+            self.assertEqual(m.agent_state("x"), {"state": "running", "pid": "42", "last exit code": "0"})
+
+    def test_wait_healthy(self):
+        with mock.patch.object(m, "http_status", side_effect=[None, 503, 200]), mock.patch.object(m.time, "sleep"):
+            self.assertTrue(m.wait_healthy(1, "/health", 60))
+        with mock.patch.object(m, "http_status", return_value=None), mock.patch.object(m.time, "sleep"):
+            self.assertFalse(m.wait_healthy(1, "/health", 0))
+
+    def test_rotate_keeps_one_copy_and_empties_the_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = pathlib.Path(d) / "server.log"
+            log.write_bytes(b"x" * 20)
+            m.rotate(log, max_bytes=50)
+            self.assertEqual(log.stat().st_size, 20)  # under the limit: no change
+            m.rotate(log, max_bytes=10)
+            self.assertEqual(log.stat().st_size, 0)
+            self.assertEqual((pathlib.Path(d) / "server.log.1").read_bytes(), b"x" * 20)
+            m.rotate(pathlib.Path(d) / "missing.log")  # no file: no error
+
+    def test_run_execs_the_hook_command(self):
+        with mock.patch.object(m, "ROOT", FIX), mock.patch.object(m.os, "execve") as ex:
+            m.cmd_run("a", None)
+        ex.assert_called_once_with("/bin/echo", ["/bin/echo", "9001"], {"PATH": "/bin"})
+
+
+if __name__ == "__main__":
+    unittest.main()

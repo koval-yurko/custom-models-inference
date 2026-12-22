@@ -1,0 +1,1 @@
+{"name": "a", "serve": true, "default": true, "port": 9001, "memory_gb": 1, "health": "/health", "health_timeout_s": 5, "watch": ["deployments/a/"]}
