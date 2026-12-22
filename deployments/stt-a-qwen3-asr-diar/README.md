@@ -2,7 +2,7 @@
 
 Speech to text with a speaker for each word, behind the Gemini 3.5 Transcribe contract. Design: [`docs/specs/2026-11-21-stt-a-design.md`](../../docs/specs/2026-11-21-stt-a-design.md). Research: [`docs/research/06-stt-diarization.md`](../../docs/research/06-stt-diarization.md).
 
-- 1 own GPU image (`services/speech_engine/`, `FROM vllm/vllm-openai:v0.14.0`) runs 3 models: Qwen3-ASR-1.7B (text, 30 languages), Qwen3-ForcedAligner-0.6B (word times, 11 languages) and Pyannote `speaker-diarization-community-1` (speakers). `qwen-asr` 0.0.6 pins vLLM 0.14.0, so the base is older than LLM-B.
+- 1 own GPU image (`shared/speech_engine/`, shared with STT-B, `FROM vllm/vllm-openai:v0.14.0`) runs 3 models: Qwen3-ASR-1.7B (text, 30 languages), Qwen3-ForcedAligner-0.6B (word times, 11 languages) and Pyannote `speaker-diarization-community-1` (speakers). `qwen-asr` 0.0.6 pins vLLM 0.14.0, so the base is older than LLM-B.
 - Pipeline: Pyannote finds the speaker turns first. Then ASR runs on each turn, and each word gets the speaker of its turn. In the 19 languages without the aligner, the word times are estimates (by character count). The speaker is always from the turn.
 - 3 GPU platforms with the same image (`modal`, `vertex`, `runpod` in `deploy.yaml`, module `infra/modules/model`). Each platform has a `serve` switch there. State on 2026-11-27: Modal serves (deployed); Vertex AI has `serve: false` (the endpoint stays, no deployed model); Runpod has `serve: false` (no endpoint, only the volume in EU-RO-1). All scale to zero (max 1 replica, idle time 300 s). 1 request at a time. Modal is the default (the first in the list): on 2026-11-25 it was the only platform with a free GPU.
   - Modal: app `stt-a-qwen3-asr-diar`, 1 L4, or an A10 when no L4 is free (`gpus = ["L4", "A10"]`, 24 GB, $0.80/h against $1.10/h), 4 cores, 32 GiB, no region pin. Modal pulls the image from the repo `models` with the `infra/core` pull key. `scripts/platforms/modal.py` deploys it (Modal has no Terraform provider). Research: [`docs/research/10-modal-stt-a.md`](../../docs/research/10-modal-stt-a.md).
@@ -22,13 +22,6 @@ Speech to text with a speaker for each word, behind the Gemini 3.5 Transcribe co
 ```
 deployments/stt-a-qwen3-asr-diar/
   *.tf, tests/                     Terraform: model facade (Vertex AI, Runpod, gateway, CORS proxy), STT API service, alerts
-  services/speech_engine/          speech engine (GPU, Vertex AI and Runpod): the main work, audio to text with speakers
-    speech_engine/main.py          HTTP server: /health, /v1beta/interactions, the setup record
-    speech_engine/pipeline.py      the work: decode, diarize, name known speakers, transcribe each turn, time each word
-    speech_engine/speakers.py      known speakers: match clusters and turns with the sample embeddings (numpy only)
-    speech_engine/logic.py         pure rules: request check, turns, language map, the answer shape
-    speech_engine/models.py        the 3 real models (Qwen3-ASR, ForcedAligner, Pyannote); needs the GPU
-    tests/, Dockerfile, cloudbuild.yaml, requirements.txt
   services/stt_api/                STT API (Cloud Run, CPU, standard library only): what the UI calls
     stt_api/server.py              HTTP server (CORS, JSON); __main__.py starts it
     stt_api/routes.py              the route table
@@ -38,6 +31,14 @@ deployments/stt-a-qwen3-asr-diar/
     stt_api/gcp.py                 GCS store, signed URLs, the speech engine call (CORS proxy, ID token), tokens
     stt_api/evaluation/            extra: scores against a reference (reference.py, metrics.py, scoring.py)
     tests/, Dockerfile, cloudbuild.yaml
+shared/speech_engine/              speech engine (GPU, Vertex AI and Runpod): the main work, audio to text with speakers
+                                   (STT-B imports it too, so a change here also changes STT-B)
+    speech_engine/main.py          HTTP server: /health, /v1beta/interactions, the setup record
+    speech_engine/pipeline.py      the work: decode, diarize, name known speakers, transcribe each turn, time each word
+    speech_engine/speakers.py      known speakers: match clusters and turns with the sample embeddings (numpy only)
+    speech_engine/logic.py         pure rules: request check, turns, language map, the answer shape
+    speech_engine/models.py        the 3 real models (Qwen3-ASR, ForcedAligner, Pyannote); needs the GPU
+    tests/, Dockerfile, cloudbuild.yaml, requirements.txt
 ```
 
 The main flow is upload, then transcribe: `stt_api` stores the file and calls `speech_engine`. The Cloud Run service is `stt-a-qwen3-asr-diar-api`. The evaluation package is an extra: it only reads stored versions and references.
@@ -94,8 +95,8 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
    ```
 3. Build the 2 images with Cloud Build. They go to the `models` repo. Each tag must be the same as in `variables.tf`: `image_tag` for the GPU service, `stt_api_image_tag` for the STT API service. The files image takes about 1 minute.
    ```sh
-   gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
-     --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
+   gcloud builds submit shared/speech_engine \
+     --config=shared/speech_engine/cloudbuild.yaml \
      --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
@@ -122,12 +123,12 @@ Before the first Modal apply: do [Modal setup (once)](../../infra/README.md#moda
 
 ### Update an existing deployment
 
-Use these steps after a code change. Run the commands from the repo root. The speaker library (images 0.2.7 and 0.5.0) also needs an apply of `infra/core` first: the audio bucket must allow `GET` from the browser (CORS), so the UI can cut a sample from the file audio. Raise the tag in `variables.tf` for each image that changed (`image_tag` for `services/speech_engine`, `stt_api_image_tag` for `services/stt_api`), and use the same tags in step 1. A change only in `services/stt_api` needs steps 1, 3 and 5 only (no GPU step: Cloud Run starts the new revision).
+Use these steps after a code change. Run the commands from the repo root. The speaker library (images 0.2.7 and 0.5.0) also needs an apply of `infra/core` first: the audio bucket must allow `GET` from the browser (CORS), so the UI can cut a sample from the file audio. Raise the tag in `variables.tf` for each image that changed (`image_tag` for `shared/speech_engine`, `stt_api_image_tag` for `services/stt_api`), and use the same tags in step 1. A change only in `services/stt_api` needs steps 1, 3 and 5 only (no GPU step: Cloud Run starts the new revision).
 
 1. Build the 2 images. Do this before step 3: without the `stt-a-qwen3-asr-diar-api` image, the new service does not start.
    ```sh
-   gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
-     --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
+   gcloud builds submit shared/speech_engine \
+     --config=shared/speech_engine/cloudbuild.yaml \
      --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9 --region=$GCP_REGION
    gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/stt_api \
      --config=deployments/stt-a-qwen3-asr-diar/services/stt_api/cloudbuild.yaml \
@@ -357,7 +358,7 @@ Destroy deletes the Runpod volume and the weights on it. The GCS weights, the im
 ## Local checks (no GCP)
 
 ```sh
-./scripts/check.py deployments/stt-a-qwen3-asr-diar        # Terraform + Python unit tests
-cd deployments/stt-a-qwen3-asr-diar/services/speech_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .
+./scripts/check.py deployments/stt-a-qwen3-asr-diar        # Terraform + Python unit tests (and shared/)
+cd shared/speech_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .
 cd deployments/stt-a-qwen3-asr-diar/services/stt_api && python3 -m unittest discover -s tests -t .
 ```

@@ -6,7 +6,8 @@ image/tests/test_*.py, services/<name>/tests/test_*.py, local-mac/tests/test_*.p
 folder that holds tests/.
 
 Run from anywhere:  ./scripts/check.py [path ...]   (default: infra/core, infra/modules/*, deployments/*)
-It also runs the unit tests of the scripts (scripts/tests/test_*.py) and of the local Mac CLI (local-mac/tests/).
+It also runs the unit tests of the shared packages (shared/<name>/tests/), of the scripts (scripts/tests/test_*.py)
+and of the local Mac CLI (local-mac/tests/).
 No GCP credentials needed. Exits 1 when a check fails. It cannot find real-world errors (quota, stock, timing).
 tflint is optional: the check is skipped with a note when it is not installed (see .tflint.hcl).
 """
@@ -89,6 +90,14 @@ if __name__ == "__main__":
     for d in roots(sys.argv[1:]):
         print(name(d))
         failures += check(d)
+    # Packages that several models use (shared/<name>/tests/), for example speech_engine of STT-A and STT-B.
+    for pkg in sorted(d for d in (ROOT / "shared").iterdir() if d.is_dir()):
+        print(name(pkg))
+        for folder, mods in py_tests(pkg):
+            r = subprocess.run([sys.executable, "-m", "unittest", *mods], cwd=folder, text=True, capture_output=True)
+            print(f"  {'ok  ' if r.returncode == 0 else 'FAIL'} python tests ({name(folder)})")
+            if r.returncode:
+                failures.append(f"{name(folder)}: python tests\n{(r.stdout + r.stderr).strip()}")
     for folder in ("scripts", "local-mac"):
         if (ROOT / folder / "tests").is_dir():
             r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT / folder,

@@ -1,6 +1,6 @@
 # Build the STT-B image and push it to the infra/core "models" repo. Run from the repo root. The context is
-# deployments/, because the image also holds the STT-A package speech_engine (deployments/.gcloudignore keeps it small):
-#   gcloud builds submit deployments \
+# the repo root, because the image also holds shared/speech_engine (the root .gcloudignore uploads only the 2 packages):
+#   gcloud builds submit . \
 #     --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
 #     --substitutions=_REGION=$GCP_REGION,_TAG=0.1.1 --region=$GCP_REGION
 # _TAG must match var.image_tag in ../../variables.tf.
@@ -11,7 +11,7 @@ substitutions:
 
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ["build", "-t", "${_IMAGE}", "-f", "stt-b-whisper-turbo-fastapi/services/whisper_engine/Dockerfile", "."]
+    args: ["build", "-t", "${_IMAGE}", "-f", "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/Dockerfile", "."]
 
 images: ["${_IMAGE}"]
 

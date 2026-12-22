@@ -1,8 +1,8 @@
 # Build the STT-A image and push it to the infra/core "models" repo. Run from the repo root:
-#   gcloud builds submit deployments/stt-a-qwen3-asr-diar/services/speech_engine \
-#     --config=deployments/stt-a-qwen3-asr-diar/services/speech_engine/cloudbuild.yaml \
+#   gcloud builds submit shared/speech_engine \
+#     --config=shared/speech_engine/cloudbuild.yaml \
 #     --substitutions=_REGION=$GCP_REGION,_TAG=0.2.9
-# _TAG must match var.image_tag in ../../variables.tf.
+# _TAG must match var.image_tag in deployments/stt-a-qwen3-asr-diar/variables.tf.
 substitutions:
   _REGION: us-central1
   _TAG: 0.2.9

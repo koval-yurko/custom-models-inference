@@ -8,7 +8,7 @@ on:
   push:
     branches: [master]
     paths:
-      - "deployments/stt-a-qwen3-asr-diar/services/speech_engine/**"
+      - "shared/speech_engine/**"
       - "deployments/stt-b-whisper-turbo-fastapi/local-mac/**"
       - "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/**"
       - "local-mac/**"

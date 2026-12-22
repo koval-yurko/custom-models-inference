@@ -27,7 +27,7 @@ def engine(repo: Path) -> Path:
 
 
 def speech(repo: Path) -> Path:
-    return repo / "deployments" / "stt-a-qwen3-asr-diar" / "services" / "speech_engine"
+    return repo / "shared" / "speech_engine"
 
 
 def whisper_revision(dockerfile_text, repo=WHISPER_REPO):

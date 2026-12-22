@@ -52,7 +52,7 @@ class Pure(unittest.TestCase):
         self.assertEqual(env["SPEAKERS_DIR"], "/r/.local/stt-b/speakers")
         self.assertEqual(env["MODEL"], "/r/.local/stt-b/weights/pyannote")
         self.assertEqual(env["PYTHONPATH"], "/r/deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine:"
-                                            "/r/deployments/stt-a-qwen3-asr-diar/services/speech_engine")
+                                            "/r/shared/speech_engine")
         for k in ("LOCAL_API_KEY", "HF_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS"):
             self.assertNotIn(k, env)
 

@@ -1,0 +1,10 @@
+# gcloud builds submit . (repo root) for the STT-B image, which copies whisper_engine and shared/speech_engine.
+# An allowlist: upload only those 2 folders, never .env, keys, caches or node modules.
+/*
+!/deployments/
+/deployments/*
+!/deployments/stt-b-whisper-turbo-fastapi/
+/deployments/stt-b-whisper-turbo-fastapi/*
+!/deployments/stt-b-whisper-turbo-fastapi/services/
+!/shared/
+**/__pycache__/

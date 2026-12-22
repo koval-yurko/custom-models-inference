@@ -3,7 +3,7 @@
 Speech to text with a speaker for each word: faster-whisper (Whisper large-v3-turbo, `float16`) and Pyannote `speaker-diarization-community-1` in 1 own FastAPI image on 1 L4. Design: [`docs/specs/2026-11-28-stt-b-design.md`](../../docs/specs/2026-11-28-stt-b-design.md). Plan: [`docs/specs/2026-11-28-stt-b-plan.md`](../../docs/specs/2026-11-28-stt-b-plan.md). Research: [`docs/research/13-stt-b-whisper-turbo.md`](../../docs/research/13-stt-b-whisper-turbo.md).
 
 - Pipeline: Whisper transcribes the whole file with word times (optional VAD). Pyannote finds the speaker turns. Each word gets the speaker of the turn with the most overlap. Speakers per word work in all 99 Whisper languages. The speaker library of STT-A (`known_speakers`, `num_speakers`) works too: the STT-A code names the Pyannote clusters before the join.
-- The image holds the STT-A package `speech_engine` too. STT-B uses its request checks, the audio URI allow-list, the answer shape and the HTTP app (`create_app`). So both models answer the same contract.
+- The image holds the shared package `speech_engine` (`shared/speech_engine/`, also the STT-A engine) too. STT-B uses its request checks, the audio URI allow-list, the answer shape and the HTTP app (`create_app`). So both models answer the same contract.
 - Platforms (`deploy.yaml`): only `modal` serves. `vertex` has `serve: false` since 2026-12-06 (the endpoint stays, no model is deployed). `runpod` has `serve: false` (a template only, no volume). All scale to 0: max 1 replica, idle time 300 s.
 - Weights: Whisper is in the image (`/opt/whisper`, `dropbox-dash/faster-whisper-large-v3-turbo` at a pinned commit, MIT). Pyannote is the STT-A copy: `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote/` on Vertex AI (`AIP_STORAGE_URI`), the Modal Volume `stt-a-weights` on Modal.
 - Clients: the STT tab of the test UI and the STT-A STT API service (`transcribe` with `"model": "stt-b"`), so the files, versions, scores and the compare page are shared with STT-A. STT-B has no own UI tab. Its own gateway `stt-b-whisper-turbo-fastapi` is for direct calls and the `/predict` example.
@@ -27,7 +27,7 @@ deployments/stt-b-whisper-turbo-fastapi/
   tools/                             live test client (/v1/listen, gateway or local Mac); not in the image
 ```
 
-Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts the STT-A package on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI and `test_live` without NumPy.
+Tests: `cd services/whisper_engine && uv run --with fastapi --with httpx --with numpy --with python-multipart python -m unittest discover -s tests -t .` (`tests/__init__.py` puts `shared/speech_engine/` on the path). `./scripts/check.py` runs `test_logic` and skips `test_main` without FastAPI and `test_live` without NumPy.
 
 | Route | Body | Answer |
 |---|---|---|
@@ -52,9 +52,9 @@ Run the commands from the repo root. Do `infra/core` first: it makes the gateway
    cd infra/core && terraform init && terraform apply && cd ../..
    ./scripts/preflight.py --weights stt-a-qwen3-asr-diar/pyannote --l4
    ```
-2. Build the image with Cloud Build. The context is `deployments/`, because the image also holds the STT-A package. The tag must be the same as `image_tag` in `variables.tf`.
+2. Build the image with Cloud Build. The context is the repo root, because the image also holds `shared/speech_engine/`. The root `.gcloudignore` uploads only the 2 package folders. The tag must be the same as `image_tag` in `variables.tf`.
    ```sh
-   gcloud builds submit deployments \
+   gcloud builds submit . \
      --config=deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/cloudbuild.yaml \
      --substitutions=_REGION=$GCP_REGION,_TAG=0.3.2 --region=$GCP_REGION
    ```
