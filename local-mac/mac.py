@@ -492,6 +492,143 @@ def cmd_tunnel(action: str) -> int:
     return 0
 
 
+DEPLOYED = LOCAL / "deployed-sha"
+DEPLOY_LOG = LOCAL / "logs" / "deploy.log"
+
+
+class Failure(Exception):
+    pass
+
+
+def git(*args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+
+
+def step(text: str) -> None:
+    """1 line to the terminal (the runner job log) and to .local/logs/deploy.log."""
+    print(text, flush=True)
+    DEPLOY_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with DEPLOY_LOG.open("a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+
+
+def changed_models(models: list[dict], files: list[str], first: bool) -> set[str]:
+    """Names of the models whose watch paths, model.json or model.py changed. The first deploy: every served model."""
+    if first:
+        return {m["name"] for m in models if m.get("serve")}
+    out = set()
+    for m in models:
+        folder = m["folder"]
+        own = [f"{folder.relative_to(ROOT).as_posix()}/{n}" for n in ("model.json", "model.py")] \
+            if folder.is_relative_to(ROOT) else []
+        paths = [p.rstrip("/") for p in [*m.get("watch", []), *own]]
+        if any(f == p or f.startswith(p + "/") for f in files for p in paths):
+            out.add(m["name"])
+    return out
+
+
+def plan(models: list[dict], loaded: set[str], changed: set[str]) -> tuple[list[str], list[str], list[str]]:
+    """(stop, start, restart). git is the desired state: a served model that is not loaded starts again."""
+    stop = [m["name"] for m in models if not m.get("serve") and m["name"] in loaded]
+    start = [m["name"] for m in models if m.get("serve") and m["name"] not in loaded]
+    restart = [m["name"] for m in models if m.get("serve") and m["name"] in loaded and m["name"] in changed]
+    return stop, start, restart
+
+
+def exec_mac(*args):
+    """Replace this process with the mac.py of the checked-out commit, so a change to mac.py acts in this deploy."""
+    py = ROOT / "local-mac" / "mac.py"
+    os.execv(sys.executable, [sys.executable, str(py), *args])
+
+
+def cmd_deploy(sha: str | None) -> int:
+    require_deploy_clone()
+    if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+        step("deploy stopped: the deploy clone has local changes (git status). Nothing changed.")
+        return 1
+    if sha:
+        for args in (("fetch", "origin", "master"), ("checkout", "--detach", sha)):
+            r = git(*args)
+            if r.returncode:
+                step(f"deploy stopped: git {args[0]} failed: {r.stderr.strip()}")
+                return 1
+    target = git("rev-parse", "HEAD").stdout.strip()
+    from_sha = DEPLOYED.read_text().strip() if DEPLOYED.exists() else ""
+    step(f"deploy {target} (deployed: {from_sha or 'none'})")
+    exec_mac("apply", target, "--from", from_sha)
+    return 1  # not reached: exec_mac replaces this process
+
+
+def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
+    """Reconcile the Mac to the model.json files of the checked-out commit. Called by deploy (hidden command)."""
+    require_deploy_clone()
+    models = load_models(ROOT)
+    by_name = {m["name"]: m for m in models}
+    first = not from_sha
+    files = []
+    if not first:
+        r = git("diff", "--name-only", from_sha, sha)
+        files, first = (r.stdout.split(), False) if r.returncode == 0 else ([], True)  # unknown SHA: as a first deploy
+    changed = set(force) if rollback else changed_models(models, files, first) | set(force)
+    touched = []
+    try:
+        errors = validate(models, ROOT, memory_limit())
+        if errors:
+            raise Failure("; ".join(errors))
+        for gone in sorted(set(force) - set(by_name)):  # a model of the failed commit that this commit does not know
+            agent_stop(label(gone))
+            step(f"{gone}: stopped (not in this commit)")
+        loaded = {m["name"] for m in models if agent_loaded(label(m["name"]))}
+        stop, start, restart = plan(models, loaded, changed)
+        step(f"plan: stop {', '.join(stop) or '-'}; start {', '.join(start) or '-'}; restart {', '.join(restart) or '-'}")
+        for name in stop:
+            touched.append(name)
+            agent_stop(label(name))
+            step(f"{name}: stopped")
+        for name in start + restart:
+            model = by_name[name]
+            h, ctx = hooks(model), ctx_for(model, ROOT)
+            step(f"{name}: install")
+            if h.install(ctx):
+                raise Failure(f"{name}: install failed")
+            touched.append(name)
+            step(f"{name}: {'start' if name in start else 'restart'}")
+            if not (start_model(model) if name in start else restart_model(model)):
+                raise Failure(f"{name}: not healthy after {model.get('health_timeout_s', 60)} s. Log: {model_log(name)}")
+            step(f"{name}: test")
+            if h.test(ctx):
+                raise Failure(f"{name}: test failed")
+            step(f"{name}: healthy")
+        text_changed = not CADDYFILE.exists() or CADDYFILE.read_text() != caddyfile(models)
+        if (text_changed or first or rollback or stop or start or not agent_loaded(label("gateway"))
+                or any(f.startswith("local-mac/") for f in files)):
+            step("gateway: reload")
+            if not gateway_reload(models):
+                raise Failure(f"gateway: not healthy. Log: {GATEWAY_LOG}")
+    except (Exception, SystemExit) as e:  # a hook can sys.exit with a message
+        step(f"FAIL: {e}")
+        if rollback:
+            bad = [m["name"] for m in models if m.get("serve") and health_code(m["port"], m["health"]) != 200]
+            step(f"roll back failed. Not healthy: {', '.join(bad) or 'none'}. deployed-sha is not changed.")
+            return 1
+        if first and not from_sha:
+            step("no deployed SHA to roll back to")
+            return 1
+        step(f"roll back to {from_sha}")
+        r = git("checkout", "--detach", from_sha)
+        if r.returncode:
+            step(f"roll back failed: git checkout: {r.stderr.strip()}")
+            return 1
+        exec_mac("apply", from_sha, "--from", "", "--force", ",".join(touched), "--rollback")
+        return 1  # not reached
+    if rollback:
+        step(f"roll back to {sha} done. The deploy failed.")
+        return 1
+    DEPLOYED.write_text(sha + "\n")
+    step(f"deployed {sha}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -521,6 +658,14 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("action", choices=["run", "reload"])
     c = add("tunnel", lambda a: cmd_tunnel(a.action), "cloudflared agent: install, run (the agent runs this), status, uninstall")
     c.add_argument("action", choices=["install", "run", "status", "uninstall"])
+    c = add("deploy", lambda a: cmd_deploy(a.sha), "reconcile the Mac to a commit (default: HEAD); roll back on failure")
+    c.add_argument("sha", nargs="?")
+    c = add("apply", lambda a: cmd_apply(a.sha, a.from_sha, {x for x in a.force.split(",") if x}, a.rollback),
+            "internal: the second half of deploy, run by the mac.py of the new commit")
+    c.add_argument("sha")
+    c.add_argument("--from", dest="from_sha", default="")
+    c.add_argument("--force", default="")
+    c.add_argument("--rollback", action="store_true")
     add("uninstall", lambda a: cmd_uninstall(a.model), "remove 1 model, or the whole Mac run", optional_model=True)
     return p
 

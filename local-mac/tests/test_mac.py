@@ -201,5 +201,117 @@ class Tunnel(unittest.TestCase):
         st.assert_not_called()
 
 
+class Deploy(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.git_calls, self.agent_calls = [], []
+        self.loaded = set()
+        self.dirty = ""
+        self.hook_rc = {"install": 0, "test": 0}
+        patches = [
+            mock.patch.object(m, "ROOT", FIX), mock.patch.object(m, "require_deploy_clone"),
+            mock.patch.object(m, "DEPLOYED", self.tmp / "deployed-sha"), mock.patch.object(m, "DEPLOY_LOG", self.tmp / "deploy.log"),
+            mock.patch.object(m, "CADDYFILE", self.tmp / "Caddyfile"),
+            mock.patch.object(m, "git", side_effect=self.fake_git),
+            mock.patch.object(m, "agent_loaded", side_effect=lambda lb: lb.removeprefix(m.PREFIX) in self.loaded),
+            mock.patch.object(m, "agent_stop", side_effect=lambda lb: self.agent_calls.append(("stop", lb))),
+            mock.patch.object(m, "start_model", side_effect=lambda md: self.agent_calls.append(("start", md["name"])) or True),
+            mock.patch.object(m, "restart_model", side_effect=lambda md: self.agent_calls.append(("restart", md["name"])) or True),
+            mock.patch.object(m, "gateway_reload", side_effect=lambda ms: self.agent_calls.append(("gateway", "")) or True),
+            mock.patch.object(m, "hooks", side_effect=lambda md: mock.Mock(
+                install=lambda ctx: self.hook_rc["install"], test=lambda ctx: self.hook_rc["test"])),
+            mock.patch.object(m, "exec_mac"), mock.patch.object(m, "health_code", return_value=None),
+            mock.patch("builtins.print"),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.exec_mac = m.exec_mac
+        self.files = ""
+
+    def fake_git(self, *args):
+        self.git_calls.append(args)
+        if args[0] == "status":
+            return done(0, self.dirty)
+        if args[0] == "diff":
+            return done(0, self.files)
+        if args[0] == "rev-parse":
+            return done(0, "new\n")
+        return done(0)
+
+    def test_changed_models(self):
+        ms = [{"name": "a", "serve": True, "watch": ["deployments/a/"], "folder": m.ROOT / "deployments/z/local-mac"}]
+        self.assertEqual(m.changed_models(ms, ["deployments/a/x.py"], False), {"a"})
+        self.assertEqual(m.changed_models(ms, ["deployments/z/local-mac/model.json"], False), {"a"})
+        self.assertEqual(m.changed_models(ms, ["docs/x.md", "deployments/ab/x.py"], False), set())
+        self.assertEqual(m.changed_models(ms, [], True), {"a"})
+
+    def test_plan_starts_a_served_model_that_is_not_loaded(self):
+        ms = [{"name": "a", "serve": True}, {"name": "b", "serve": False}, {"name": "c", "serve": True}]
+        self.assertEqual(m.plan(ms, loaded={"b", "c"}, changed=set()), (["b"], ["a"], []))
+        self.assertEqual(m.plan(ms, loaded={"a", "c"}, changed={"c"}), ([], [], ["c"]))
+
+    def test_dirty_tree_stops_deploy(self):
+        self.dirty = " M local-mac/mac.py\n"
+        self.assertEqual(m.cmd_deploy("abc"), 1)
+        self.assertEqual([c[0] for c in self.git_calls], ["status"])
+        self.exec_mac.assert_not_called()
+
+    def test_deploy_checks_out_and_execs_the_new_mac_py(self):
+        (self.tmp / "deployed-sha").write_text("old\n")
+        m.cmd_deploy("abc")
+        self.assertIn(("checkout", "--detach", "abc"), self.git_calls)
+        self.exec_mac.assert_called_once_with("apply", "new", "--from", "old")
+
+    def test_memory_over_limit_fails_before_restart(self):
+        with mock.patch.dict(os.environ, {"MAC_MEMORY_GB": "1"}):
+            self.assertEqual(m.cmd_apply("new", "old", set(), False), 1)
+        self.assertEqual(self.agent_calls, [])
+        self.assertFalse((self.tmp / "deployed-sha").exists())
+
+    def test_first_deploy_restarts_all_served(self):
+        self.loaded = {"b"}
+        self.assertEqual(m.cmd_apply("new", "", set(), False), 0)
+        self.assertEqual(self.agent_calls, [("start", "a"), ("restart", "b"), ("gateway", "")])
+        self.assertEqual((self.tmp / "deployed-sha").read_text(), "new\n")
+
+    def test_only_changed_models_restart(self):
+        self.loaded = {"a", "b", "gateway"}
+        m.CADDYFILE.write_text(m.caddyfile(m.load_models(FIX)))
+        self.files = "deployments/b/x.py\n"
+        self.assertEqual(m.cmd_apply("new", "old", set(), False), 0)
+        self.assertEqual(self.agent_calls, [("restart", "b")])  # same routes: no gateway restart
+
+    def test_failed_test_hook_rolls_back_with_force(self):
+        self.loaded = {"a", "b", "gateway"}
+        self.files = "deployments/b/x.py\n"
+        self.hook_rc["test"] = 1
+        self.assertEqual(m.cmd_apply("new", "old", set(), False), 1)
+        self.assertIn(("checkout", "--detach", "old"), self.git_calls)
+        self.exec_mac.assert_called_once_with("apply", "old", "--from", "", "--force", "b", "--rollback")
+        self.assertFalse((self.tmp / "deployed-sha").exists())
+
+    def test_rollback_reconciles_only_forced_models(self):
+        self.loaded = {"a", "b", "gateway"}
+        (self.tmp / "deployed-sha").write_text("old\n")
+        self.assertEqual(m.cmd_apply("old", "", {"b", "gone"}, True), 1)  # a roll back that passes still exits 1
+        self.assertEqual(self.agent_calls, [("stop", "com.custom-models.gone"), ("restart", "b"), ("gateway", "")])
+        self.assertEqual((self.tmp / "deployed-sha").read_text(), "old\n")
+
+    def test_failed_rollback_keeps_deployed_sha(self):
+        (self.tmp / "deployed-sha").write_text("old\n")
+        self.hook_rc["install"] = 1
+        self.assertEqual(m.cmd_apply("old", "", {"a"}, True), 1)
+        self.assertEqual((self.tmp / "deployed-sha").read_text(), "old\n")
+        self.exec_mac.assert_not_called()
+
+    def test_hook_exit_is_a_failure(self):
+        self.loaded = {"a", "b", "gateway"}
+        self.files = "deployments/a/x.py\n"
+        with mock.patch.object(m, "hooks", return_value=mock.Mock(install=mock.Mock(side_effect=SystemExit("no token")))):
+            self.assertEqual(m.cmd_apply("new", "old", set(), False), 1)
+        self.exec_mac.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
