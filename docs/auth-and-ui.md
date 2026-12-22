@@ -40,7 +40,7 @@ All secrets are in the git-ignored `.env` (template: `.env.example`). Get the AP
 cd infra/core && terraform output -raw api_key
 ```
 
-The STT-B local Mac run has no gateway. It uses its own key `LOCAL_API_KEY`, which the engine checks itself. See [Local Mac](../deployments/stt-b-whisper-turbo-fastapi/README.md#local-mac).
+The local Mac run has no API Gateway. A local Caddy gateway on the Mac checks its own key `LOCAL_API_KEY`. See [`local-mac/README.md`](../local-mac/README.md) and the STT-B [Local Mac](../deployments/stt-b-whisper-turbo-fastapi/README.md#local-mac) section.
 
 ## Test UI
 

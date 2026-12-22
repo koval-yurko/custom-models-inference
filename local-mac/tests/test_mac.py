@@ -32,6 +32,14 @@ class Core(unittest.TestCase):
         self.assertTrue(any("name" in e for e in m.validate([a, {**a, "port": 8689, "default": False}], FIX, 16)))
         self.assertEqual(m.validate([{**a, "serve": False, "default": False}], FIX, 16), [])  # nothing served
 
+    def test_real_model_json_files_are_valid(self):
+        models = m.load_models(m.ROOT)
+        self.assertTrue(models)
+        self.assertEqual(m.validate(models, m.ROOT, 16), [])
+        for x in models:
+            self.assertEqual(x["folder"].name, "local-mac")
+            m.hooks(x)  # has install, command and test
+
     def test_plist_values_and_no_secret(self):
         p = plistlib.loads(m.plist("com.custom-models.a", ["/x/mac.py", "run", "a"], Path("/l/server.log"), Path("/r")))
         self.assertEqual((p["KeepAlive"], p["ThrottleInterval"], p["ExitTimeOut"], p["RunAtLoad"]), (True, 10, 30, True))

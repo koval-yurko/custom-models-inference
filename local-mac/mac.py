@@ -214,7 +214,7 @@ def cmd_run(model_name: str, port: int | None):
 
 MAC_PY = Path(__file__).resolve()
 MIN_KEY = 32
-OLD_AGENTS = ("com.custom-models.stt-b-local", "com.custom-models.stt-b-tunnel")  # scripts/stt-b-local.py (removed)
+OLD_AGENTS = ("com.custom-models.stt-b-local", "com.custom-models.stt-b-tunnel")  # the old run, before local-mac/
 
 
 def check_key(value) -> str | None:

@@ -496,6 +496,7 @@ Facts for G2:
 
 - The key comes from a file, not from the global environment. `mac.py gateway run` replaces itself with `caddy run --config .local/Caddyfile --adapter caddyfile --envfile <deploy clone>/.env`, with a minimal process environment [CA3]. The deploy clone `.env` has only the Mac lines, so Caddy gets no cloud key. The Caddy env file reader accepts full-line comments, `export ` and quotes, and cuts an unquoted value at the first `#` (Caddy source, `cmd/main.go`). The Caddyfile uses `{env.LOCAL_API_KEY}` and has no key. The design spec `docs/specs/2026-12-22-local-mac-deploy-design.md` has the details.
 - Caddy listens on `127.0.0.1:8680`. The tunnel origin changes from `http://127.0.0.1:8687` to `http://127.0.0.1:8680`. That is 1 change in the Cloudflare dashboard.
+- Note (design, 2026-12-22): the build puts Caddy on `127.0.0.1:8687`, the port that the tunnel and the Mac clients use today, and moves STT-B to `127.0.0.1:8688`. So the tunnel origin does not change. See the design, section "Ports".
 - `/health` and `/ping` without a prefix need no key, so monitors still work. `/<model>/health` also needs no key.
 - Caddy runs as the LaunchAgent `com.custom-models.gateway`, with `mac.py gateway run` as its `run` command, so it follows the rules of question 9.
 - Without the key check in the engines, a call to an engine port on the Mac itself needs no key. Only processes on the Mac can reach `127.0.0.1`.

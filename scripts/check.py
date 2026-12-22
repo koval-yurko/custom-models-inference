@@ -2,10 +2,11 @@
 """Pre-apply checks for every Terraform root: fmt, validate, test (mock provider) and tflint.
 Each root in deployments/ must also call the scale-alerts module (Slack messages at scale up and down).
 A root with Python code also runs its unit tests (tests/test_*.py of the root itself, for example a module, and
-image/tests/test_*.py, services/<name>/tests/test_*.py) with python3 -m unittest, from the folder that holds tests/.
+image/tests/test_*.py, services/<name>/tests/test_*.py, local-mac/tests/test_*.py) with python3 -m unittest, from the
+folder that holds tests/.
 
 Run from anywhere:  ./scripts/check.py [path ...]   (default: infra/core, infra/modules/*, deployments/*)
-It also runs the unit tests of the scripts (scripts/tests/test_*.py).
+It also runs the unit tests of the scripts (scripts/tests/test_*.py) and of the local Mac CLI (local-mac/tests/).
 No GCP credentials needed. Exits 1 when a check fails. It cannot find real-world errors (quota, stock, timing).
 tflint is optional: the check is skipped with a note when it is not installed (see .tflint.hcl).
 """
@@ -30,7 +31,7 @@ def has_scale_alerts(d):
 
 def py_tests(d):
     """(folder, test modules) of a root. A test that needs FastAPI is skipped when it is not installed."""
-    for folder in [d, d / "image", *sorted(d.glob("services/*"))]:
+    for folder in [d, d / "image", *sorted(d.glob("services/*")), d / "local-mac"]:
         mods = [f"tests.{p.stem}" for p in sorted(folder.glob("tests/test_*.py"))]
         if "tests.test_main" in mods and not (importlib.util.find_spec("fastapi") and importlib.util.find_spec("python_multipart")):
             print(f"  note {name(folder)}/tests/test_main.py skipped: fastapi or python-multipart is not installed"
@@ -88,12 +89,13 @@ if __name__ == "__main__":
     for d in roots(sys.argv[1:]):
         print(name(d))
         failures += check(d)
-    if (ROOT / "scripts" / "tests").is_dir():
-        r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT / "scripts",
-                           text=True, capture_output=True)
-        print(f"scripts\n  {'ok  ' if r.returncode == 0 else 'FAIL'} python tests (scripts)")
-        if r.returncode:
-            failures.append(f"scripts: python tests\n{(r.stdout + r.stderr).strip()}")
+    for folder in ("scripts", "local-mac"):
+        if (ROOT / folder / "tests").is_dir():
+            r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT / folder,
+                               text=True, capture_output=True)
+            print(f"{folder}\n  {'ok  ' if r.returncode == 0 else 'FAIL'} python tests ({folder})")
+            if r.returncode:
+                failures.append(f"{folder}: python tests\n{(r.stdout + r.stderr).strip()}")
     if failures:
         sys.exit("\n\n".join(["", *failures, f"{len(failures)} check(s) failed."]))
     print("All checks passed.")

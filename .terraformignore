@@ -13,3 +13,6 @@ service-account*.json
 .claude/
 .flowly/
 docs/
+# The local Mac run: not Terraform
+local-mac/
+**/local-mac/
