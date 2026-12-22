@@ -726,6 +726,9 @@ def runner_register(replace: bool) -> int:
         runner_download()
     if not (RUNNER_DIR / ".runner").exists() or replace:
         token = registration_token() or sys.exit("no registration token")
+        if replace:  # config.sh refuses to run while the old registration files exist
+            for f in (".runner", ".credentials", ".credentials_rsaparams"):
+                (RUNNER_DIR / f).unlink(missing_ok=True)
         r = subprocess.run(["./config.sh", "--url", f"https://github.com/{REPO}", "--token", token, "--name", RUNNER_NAME,
                             "--labels", "local-mac", "--work", "_work", "--unattended", "--replace"], cwd=RUNNER_DIR)
         if r.returncode:
