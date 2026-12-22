@@ -114,12 +114,12 @@ def agent_loaded(label: str) -> bool:
     return launchctl("print", domain(label)).returncode == 0
 
 
-def agent_start(label: str, args: list[str], log: Path) -> None:
+def agent_start(label: str, args: list[str], log: Path, workdir: Path | None = None) -> None:
     """Write the plist and bootstrap it. Nothing to do when the agent is loaded already."""
     log.parent.mkdir(parents=True, exist_ok=True)
     f = AGENTS / f"{label}.plist"
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(plist(label, args, log, ROOT))
+    f.write_bytes(plist(label, args, log, workdir or ROOT))
     if agent_loaded(label):
         return
     r = launchctl("bootstrap", domain(), str(f))
@@ -637,6 +637,30 @@ def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
     return 0
 
 
+RUNNER_DIR = Path.home() / "actions-runner"
+RUNNER_LOG = LOCAL / "logs" / "runner.log"
+
+
+def cmd_runner(action: str) -> int:
+    """The self-hosted GitHub runner as the agent com.custom-models.runner. config.sh is 1 manual step (README)."""
+    if action == "status":
+        print(f"runner: {state_text('runner')}, folder {RUNNER_DIR}"
+              + ("" if (RUNNER_DIR / ".runner").exists() else " (not registered: config.sh did not run)"))
+        return 0 if agent_loaded(label("runner")) else 1
+    require_deploy_clone()
+    if action == "uninstall":
+        agent_stop(label("runner"))
+        print("runner: removed (the registration on GitHub stays; remove it there or with config.sh remove)")
+        return 0
+    if not (RUNNER_DIR / ".runner").exists():
+        print(f"{RUNNER_DIR}/.runner is missing: download the runner and run config.sh first."
+              " See local-mac/README.md, \"Runner\".", file=sys.stderr)
+        return 2
+    agent_start(label("runner"), [str(RUNNER_DIR / "run.sh")], RUNNER_LOG, RUNNER_DIR)
+    print(f"runner: loaded. Log: {RUNNER_LOG}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -674,6 +698,8 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--from", dest="from_sha", default="")
     c.add_argument("--force", default="")
     c.add_argument("--rollback", action="store_true")
+    c = add("runner", lambda a: cmd_runner(a.action), "the self-hosted GitHub runner agent: install, status, uninstall")
+    c.add_argument("action", choices=["install", "status", "uninstall"])
     add("uninstall", lambda a: cmd_uninstall(a.model), "remove 1 model, or the whole Mac run", optional_model=True)
     return p
 

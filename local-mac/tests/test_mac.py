@@ -209,6 +209,27 @@ class Tunnel(unittest.TestCase):
         st.assert_not_called()
 
 
+class Runner(unittest.TestCase):
+    def test_install_writes_the_runner_plist(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "RUNNER_DIR", Path(d) / "actions-runner"), \
+                mock.patch.object(m, "AGENTS", Path(d) / "agents"), mock.patch.object(m, "require_deploy_clone"), \
+                mock.patch.object(m, "RUNNER_LOG", Path(d) / "runner.log"), \
+                mock.patch.object(m, "launchctl", side_effect=[done(113), done(0)]), mock.patch("builtins.print"):
+            (Path(d) / "actions-runner").mkdir()
+            (Path(d) / "actions-runner" / ".runner").write_text("{}")
+            self.assertEqual(m.cmd_runner("install"), 0)
+            p = plistlib.loads((Path(d) / "agents" / "com.custom-models.runner.plist").read_bytes())
+        self.assertEqual(p["ProgramArguments"], [f"{d}/actions-runner/run.sh"])
+        self.assertEqual(p["WorkingDirectory"], f"{d}/actions-runner")
+
+    def test_install_needs_config_sh(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "RUNNER_DIR", Path(d)), \
+                mock.patch.object(m, "require_deploy_clone"), mock.patch.object(m, "agent_start") as st, \
+                mock.patch("builtins.print"):
+            self.assertEqual(m.cmd_runner("install"), 2)
+        st.assert_not_called()
+
+
 class Deploy(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

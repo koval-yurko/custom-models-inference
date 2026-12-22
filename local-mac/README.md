@@ -59,6 +59,25 @@ MAC_DEPLOY_DIR=/Users/<you>/custom-models-mac
 6. Run `local-mac/mac.py tunnel install` (not with a system daemon, see step 4), then `local-mac/mac.py deploy`. The first deploy installs every served model, starts it, runs its test and starts the gateway. The first STT-B install downloads about 5 GB.
 7. Check: `local-mac/mac.py status`, then a call through the tunnel (see the README of the model).
 
+## Runner
+
+A self-hosted GitHub Actions runner on the Mac runs the deploy workflow (section "How a merge deploys"). It connects out to GitHub, so no port opens. It runs as the agent `com.custom-models.runner` from `~/actions-runner/`, its own folder (other repos on the Mac have their own runner folders).
+
+Before you register the runner, turn on the fork approval setting. The repo is public, and a runner must never run code from a fork without your approval.
+
+1. On GitHub, open the repo **Settings**, **Actions**, **General**. Under "Approval for running fork pull request workflows from contributors", select **Require approval for all external contributors**. Save.
+2. Open **Settings**, **Actions**, **Runners**, **New self-hosted runner**, **macOS**, **ARM64**. GitHub shows the download commands and a registration token. The token is used once. Do not put it in the repo or in `.env`.
+3. Download and unpack the runner to `~/actions-runner/` with the commands that GitHub shows. Then register it:
+
+   ```sh
+   cd ~/actions-runner
+   ./config.sh --url https://github.com/koval-yurko/custom-models-inference --token <token> --labels local-mac --unattended
+   ```
+
+4. In the deploy clone, run `local-mac/mac.py runner install`. `local-mac/mac.py runner status` and `status` show the agent. The log is `.local/logs/runner.log`.
+
+The runner has the labels `self-hosted`, `macOS`, `ARM64` and `local-mac`. To remove it: `local-mac/mac.py runner uninstall`, then remove the runner on GitHub (or run `./config.sh remove --token <token>` in `~/actions-runner/`).
+
 ## Move from the old run (`scripts/stt-b-local.py`)
 
 The old run used the developer clone, the agent `com.custom-models.stt-b-local` (the engine on 8687, with its own key check) and `com.custom-models.stt-b-tunnel`. The new run keeps the tunnel origin (`http://127.0.0.1:8687`), the hostname and the key.
@@ -100,6 +119,7 @@ Run `local-mac/mac.py <command>` from the root of a clone. "Deploy clone" means 
 | `deploy [<sha>]` | Reconciles the Mac to a commit (default: `HEAD`). See below | Yes |
 | `gateway reload` | Writes `.local/Caddyfile`, starts or restarts the gateway agent, waits for `/gateway/health` | Yes |
 | `gateway run` | Caddy in the foreground (the agent runs this) | No |
+| `runner install\|status\|uninstall` | The agent of the GitHub runner in `~/actions-runner/` (section "Runner"). `install` exits 2 when `config.sh` did not run | Yes (not `status`) |
 | `tunnel install\|status\|uninstall` | The agent of `cloudflared`. The token goes in its environment, not in the plist or in `ps` | Yes (not `status`) |
 | `uninstall [<model>]` | Stops 1 model and deletes `.local/<model>/`. With no model: every agent, then `.local/` | Yes |
 
