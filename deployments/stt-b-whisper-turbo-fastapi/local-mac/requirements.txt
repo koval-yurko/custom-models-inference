@@ -1,4 +1,4 @@
--r requirements.txt
+-r ../services/whisper_engine/requirements.txt
 # The cloud gets torch from the base image (pytorch/pytorch:2.9.1); a Mac installs it here.
 torch==2.9.1
 torchaudio==2.9.1

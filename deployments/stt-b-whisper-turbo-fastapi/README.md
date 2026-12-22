@@ -314,27 +314,50 @@ The warm time stays far below the 120 s that Meetily waits for 1 part.
 
 ## Local Mac
 
-The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md). Decisions and evidence: [`docs/research/18-stt-b-local-mac.md`](../../docs/research/18-stt-b-local-mac.md).
+The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-22-local-mac-deploy-design.md`](../../docs/specs/2026-12-22-local-mac-deploy-design.md) (the deploy and the gateway) and [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md) (the engine on MPS). Decisions and evidence: [research 19](../../docs/research/19-local-mac-deploy.md) and [research 18](../../docs/research/18-stt-b-local-mac.md).
 
-This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes straight to the engine. The engine checks `LOCAL_API_KEY` itself and adds the CORS headers (`whisper_engine/access.py`). No API Gateway and no CORS proxy are in the path. The cloud image does not set `LOCAL_API_KEY`, so the cloud does not change.
+This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes to the local gateway (Caddy) on `127.0.0.1:8687`. The gateway checks `LOCAL_API_KEY` and adds the CORS headers. It sends `/stt-b/*` (prefix removed) and every other path to the engine on `127.0.0.1:8688`. The engine has no key check. No API Gateway and no CORS proxy are in the path, and the cloud does not change.
 
-Everything is in `.local/stt-b/` (git-ignored): `venv/`, `weights/whisper/`, `weights/nemotron-diar/`, `weights/pyannote/`, `speakers/`, `data/`, `logs/`. When the server or the tunnel starts, a log over 50 MB moves to `<name>.log.1` (1 old copy). The script is `scripts/stt-b-local.py`. It loads `.env` itself and never prints a `.env` value.
+- Setup, the deploy clone, the `.env` lines, the tunnel and every `mac.py` command: [`local-mac/README.md`](../../local-mac/README.md).
+- The Mac files of STT-B (`model.json`, `model.py`, `requirements.txt`) and the Mac switches of the engine: [`local-mac/README.md`](local-mac/README.md) of this deployment.
 
-### Steps on a new Mac
+Everything is in `.local/stt-b/` of the deploy clone (git-ignored): `venv/`, `weights/whisper/`, `weights/nemotron-diar/`, `weights/pyannote/`, `speakers/`, `data/`, `logs/`.
 
-1. Install the tools: `brew install uv ffmpeg`.
-2. Clone the repo and go to its root folder.
-3. Copy `.env.example` to `.env`. Set `LOCAL_API_KEY` to 32 characters or more (make one: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). The local run needs no HCP or Modal value.
-4. Pyannote weights: when `GCP_PROJECT_ID` is set, `install` copies them from `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud`. Else it downloads them from Hugging Face with `HF_TOKEN`. In that case, accept the terms of `pyannote/speaker-diarization-community-1` with the same account first. No GCP access: clear `GCP_PROJECT_ID` in `.env` and set `HF_TOKEN`.
-5. `./scripts/stt-b-local.py doctor` runs read-only checks (Apple Silicon, `uv`, `ffmpeg`, 10 GB free disk, port 8687 free, `LOCAL_API_KEY`, and `HF_TOKEN` when Hugging Face is the source). It prints the fix for each failure.
-6. `./scripts/stt-b-local.py install` makes the Python 3.12 environment (`uv`), installs `requirements-mac.txt` and gets the weights. The Whisper revision comes from the `Dockerfile`. A second run skips what exists. A broken Pyannote download is repeated.
-7. `./scripts/stt-b-local.py start [--port 8687]` runs the server in the foreground (`STT_DEVICE=mps`, `WHISPER_COMPUTE=float16`, `LIVE_PARTIAL_SECONDS=2`, `HOST=127.0.0.1`). Ctrl+C stops it. It needs `LOCAL_API_KEY`.
-8. In a second terminal, run `./scripts/stt-b-local.py test` (a 2-voice WAV made with `say` to `POST /v1/audio/transcriptions`, prints words and speakers) and `./scripts/stt-b-local.py test --live` (the same WAV to `ws://127.0.0.1:8687/v1/listen`).
-9. Stop `start`. Run `./scripts/stt-b-local.py service install`. This makes the LaunchAgent `com.custom-models.stt-b-local`: the server starts now, at each login and after a crash. No secret is in the plist.
+### STT-B commands
+
+Run them from the deploy clone (`~/custom-models-mac`, or `MAC_DEPLOY_DIR`):
+
+```sh
+local-mac/mac.py install stt-b   # venv (uv, Python 3.12), local-mac/requirements.txt, weights; skips what exists
+local-mac/mac.py deploy          # starts STT-B on 8688 and the gateway on 8687, then runs the test
+local-mac/mac.py test stt-b      # a 2-voice WAV (macOS say) to POST /v1/audio/transcriptions on 8688; expects 2 speakers
+local-mac/mac.py status
+local-mac/mac.py logs stt-b      # the last 40 lines of .local/stt-b/logs/server.log
+```
+
+Pyannote weights: when `GCP_PROJECT_ID` is set, `install` copies them from `gs://<project_id>-models/stt-a-qwen3-asr-diar/pyannote` with `gcloud`. Else it downloads them from Hugging Face with `HF_TOKEN`. In that case, accept the terms of `pyannote/speaker-diarization-community-1` with the same account first.
+
+A call through the gateway on the Mac (the key goes from `.env` into a shell variable, not to the screen):
+
+```sh
+KEY=$(grep '^LOCAL_API_KEY=' .env | cut -d= -f2- | cut -d' ' -f1)
+curl -sS http://127.0.0.1:8687/health
+curl -sS http://127.0.0.1:8687/stt-b/v1/audio/transcriptions -X POST -o /dev/null -w '%{http_code}\n'   # no key: 401
+GATEWAY_API_KEY=$KEY .local/stt-b/venv/bin/python deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py \
+  --url ws://127.0.0.1:8687/v1/listen --wav .local/stt-b/data/two-voices.wav --gate 3
+```
+
+A test before a merge, from a developer clone, on another port (no agent, no gateway):
+
+```sh
+local-mac/mac.py install stt-b
+local-mac/mac.py run stt-b --port 8689      # foreground; Ctrl+C stops it
+local-mac/mac.py test stt-b --port 8689     # in a second terminal
+```
 
 ### Gate results on the M4 Pro
 
-MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`. Data: the Zoom meeting (16.5 min, 5 speakers in the reference) and `two.wav` (12.6 s, 2 speakers). Rules: [research 18, "Gates before the build"](../../docs/research/18-stt-b-local-mac.md#gates-before-the-build).
+These results are from the first Mac run (research 18), before the local gateway. MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`. Data: the Zoom meeting (16.5 min, 5 speakers in the reference) and `two.wav` (12.6 s, 2 speakers). Rules: [research 18, "Gates before the build"](../../docs/research/18-stt-b-local-mac.md#gates-before-the-build).
 
 | Gate | Date | Result | Pass/fail |
 |---|---|---|---|
@@ -352,35 +375,17 @@ MacBook Pro M4 Pro, 24 GB. The server ran as the LaunchAgent on `127.0.0.1:8080`
 | 10. File job during live | 2026-12-16 | 10 min live session at real time, Zoom file job from second 10. The file job took 189.7 s and ended 401 s before the live session ended. Live `latency_p50` during the file job 1.41 s (p90 2.12 s, max 2.39 s); after it 1.00 s | Accepted: the latency during the file job is 0.11 s over the gate 2 limit (1.3 s). The user accepted 1.41 s on 2026-12-16. The file job part passes |
 | 11. Live speakers on MPS | 2026-12-16 | `/v1/listen/speakers` through the tunnel: speakers 0 and 1 on 2 voices, final 1.28 s after `Finalize`, no error. The memory peak with Nemotron loaded (gate 5) is not measured | Partly: memory open |
 
-### Service commands
-
-| Command | What it does |
-|---|---|
-| `service status` | State and process ID from `launchctl`, and the code of `GET /health` |
-| `service restart` | `launchctl kickstart -k`, for example after a `git pull` or a `.env` change |
-| `service logs` | The last 40 lines of `.local/stt-b/logs/server.log` |
-| `service uninstall` | Unloads the agent and deletes the plist |
-| `tunnel install` | Needs `brew install cloudflared` and `CLOUDFLARE_TUNNEL_TOKEN` in `.env`. Makes the agent `com.custom-models.stt-b-tunnel`, which runs `cloudflared tunnel run` with the token in its environment (not in the plist or in `ps`) |
-| `tunnel status` | State and process ID of the tunnel agent |
-| `tunnel uninstall` | Unloads the tunnel agent and deletes its plist |
-| `uninstall` | Removes both agents, then deletes `.local/stt-b/` |
-
-All commands above are `./scripts/stt-b-local.py <command>`.
-
 ### Tunnel (access from outside)
 
-1. In the Cloudflare dashboard, make a tunnel. Give it a public hostname with the service `http://127.0.0.1:8687`.
-2. Put the tunnel token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. Do not print it.
-3. Run `brew install cloudflared`, then `./scripts/stt-b-local.py tunnel install`.
-4. Check: `curl -i https://<tunnel hostname>/v1/audio/transcriptions` without a key gives `401` (with CORS headers). `GET /health` and `GET /ping` need no key. With `-H "x-api-key: <key>"` and a file, the call gives the words.
+The tunnel goes to the gateway: its public hostname has the service `http://127.0.0.1:8687`. Setup and the `mac.py tunnel` commands: [`local-mac/README.md`](../../local-mac/README.md). Check: `curl -i https://<tunnel hostname>/v1/audio/transcriptions` without a key gives `401` (with CORS headers). `GET /health` and `GET /ping` need no key.
 
-Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token <key>`. A WebSocket with a wrong or missing key gets HTTP `403` on the handshake from a real server (uvicorn), not a `1008` close.
+Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token <key>`. A WebSocket with a wrong or missing key gets HTTP `401` from the gateway before the upgrade.
 
-Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8687` on the Mac, or to Modal.
+Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8687` on the Mac (with the key), or to Modal.
 
 ### Speaker library (local)
 
-The Mac run has its own speaker library in `.local/stt-b/speakers/` (`SPEAKERS_DIR`, code `whisper_engine/local_library.py`). It is separate from the cloud library of STT-A and starts empty. The cloud image does not set `SPEAKERS_DIR`, so the cloud has no such routes. The routes need the key and use the paths and JSON of the STT API, with 2 differences:
+The Mac run has its own speaker library in `.local/stt-b/speakers/` (`SPEAKERS_DIR`, code `whisper_engine/local_library.py`). It is separate from the cloud library of STT-A and starts empty. The cloud image does not set `SPEAKERS_DIR`, so the cloud has no such routes. The gateway asks for the key. The routes use the paths and JSON of the STT API, with 2 differences:
 
 - A sample upload sends the audio clip (1 to 30 s, any ffmpeg format) as the body of `POST /v1beta/speakers/<id>/samples`. The engine embeds it at once, so the models must be loaded (else `503`).
 - `GET /v1beta/speakers/<id>/samples/<sample_id>/audio` answers with the 16 kHz mono WAV, not with a URL.
@@ -396,7 +401,7 @@ curl -sS -X POST "http://127.0.0.1:8687/v1beta/speakers/$ID/samples" -H "x-api-k
 curl -sS http://127.0.0.1:8687/v1beta/speakers -H "x-api-key: $KEY"
 ```
 
-A live client gets the library with `POST /v1beta/speakers/known` (vectors only) and sends it as `Configure` on `/v1/listen/speakers`. The answer holds voice vectors: do not save it to a file. `./scripts/stt-b-local.py uninstall` deletes `.local/stt-b/` and the library with it.
+A live client gets the library with `POST /v1beta/speakers/known` (vectors only) and sends it as `Configure` on `/v1/listen/speakers`. The answer holds voice vectors: do not save it to a file. `local-mac/mac.py uninstall stt-b` deletes `.local/stt-b/` and the library with it.
 
 ### Meetily values
 

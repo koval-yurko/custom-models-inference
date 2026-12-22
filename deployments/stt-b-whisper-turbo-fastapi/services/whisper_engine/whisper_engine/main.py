@@ -8,16 +8,16 @@ import os
 from pathlib import Path
 
 from speech_engine.main import SETUP, create_app, port
-from whisper_engine.access import KeyCheck
 from whisper_engine.listen import add_listen_route
 from whisper_engine.local_library import add_library_routes
 from whisper_engine.logic import WHISPER_LANGS
 from whisper_engine.pipeline import transcribe
 
 
-def create_live_app(load, audio_bucket: str, api_key: str | None = None, speakers_dir: str = ""):
+def create_live_app(load, audio_bucket: str, speakers_dir: str = ""):
     """The STT-A app plus /v1/listen and /v1/listen/speakers. The holder keeps the loaded models, which create_app keeps private.
-    speakers_dir (the Mac run): the local speaker library on /v1beta/speakers (whisper_engine/local_library.py)."""
+    speakers_dir (the Mac run): the local speaker library on /v1beta/speakers (whisper_engine/local_library.py).
+    The key check and CORS of the Mac run are in the local gateway (Caddy, local-mac/mac.py), not here."""
     holder = {}
 
     def keep():
@@ -30,7 +30,7 @@ def create_live_app(load, audio_bucket: str, api_key: str | None = None, speaker
                      own_model=SETUP["diarization"])
     if speakers_dir:
         add_library_routes(app, lambda: holder.get("m"), Path(speakers_dir), SETUP["diarization"])
-    return KeyCheck(app, api_key) if api_key else app
+    return app
 
 
 if __name__ == "__main__":
@@ -40,7 +40,6 @@ if __name__ == "__main__":
 
     # IPv4 on every platform. Not "::": asyncio sets IPV6_V6ONLY on it, and the Runpod health probe comes over IPv4.
     # No permessage-deflate: Modal closes a WebSocket at once when it is negotiated (research 16, evidence fact 4).
-    uvicorn.run(create_live_app(RealModels, os.environ.get("AUDIO_BUCKET", ""),
-                                    os.environ.get("LOCAL_API_KEY") or None, os.environ.get("SPEAKERS_DIR", "")),
+    uvicorn.run(create_live_app(RealModels, os.environ.get("AUDIO_BUCKET", ""), os.environ.get("SPEAKERS_DIR", "")),
                 host=os.environ.get("HOST", "0.0.0.0"), port=port(os.environ), workers=1,
                 ws_per_message_deflate=False)

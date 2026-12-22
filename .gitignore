@@ -58,5 +58,5 @@ ui/public/api/
 # Verification runs (scripts/verify-ui.py): logs and evidence, kept after cleanup
 .verify/
 
-# Local runs (scripts/stt-b-local.py: venv, weights, data, logs)
+# Local Mac run (local-mac/mac.py): state, venvs, weights, data, logs
 .local/

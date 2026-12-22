@@ -12,6 +12,7 @@ Short guides with diagrams. Details are in [`infra/README.md`](../infra/README.m
 | [research/16](research/16-streaming-stt-websocket.md) | STT-A and STT-B (files) and the new STT-B live mode: paths, engines, decisions |
 | [research/17](research/17-stt-b-live-speakers.md) | Speaker labels in the STT-B live transcript: streaming diarizer, protocol, reconnect, decisions |
 | [research/18](research/18-stt-b-local-mac.md) | STT-B on a MacBook with live streaming and speakers: faster-whisper and Pyannote on MPS, partials every 2 s, launchd service, Cloudflare Tunnel straight to the engine with `LOCAL_API_KEY` |
+| [research/19](research/19-local-mac-deploy.md) | Several models on the local Mac: 1 local gateway behind the Cloudflare Tunnel, launchd start and stop from 1 CLI, the model list in git, and automatic deploy with a self-hosted GitHub Actions runner |
 | [openai-clients.md](openai-clients.md) | How an OpenAI-style client (Meetily) calls the LLM and batch STT: base URL, key, model, limits |
 
 Older notes: [`research/`](research/) (options and prices) and [`specs/`](specs/) (design and plans, dated).
