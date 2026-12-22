@@ -212,13 +212,190 @@ def cmd_run(model_name: str, port: int | None):
     os.execve(argv[0], argv, env)
 
 
+MAC_PY = Path(__file__).resolve()
+MIN_KEY = 32
+OLD_AGENTS = ("com.custom-models.stt-b-local", "com.custom-models.stt-b-tunnel")  # scripts/stt-b-local.py (removed)
+
+
+def check_key(value) -> str | None:
+    """An error text, or None when the key is good. The gateway lets nothing pass with an empty key."""
+    if not value:
+        return "LOCAL_API_KEY is not set. Add it to .env (make one: python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    if len(value) < MIN_KEY:
+        return f"LOCAL_API_KEY is too short: it needs {MIN_KEY} characters or more"
+    return None
+
+
+def caddy_env_problems(text: str) -> list[str]:
+    """The .env lines that stop `caddy run --envfile` (rules of parseEnvFile in Caddy cmd/main.go). Never a value."""
+    problems = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            problems.append(f"line {n}: no '=' (Caddy needs KEY=VALUE)")
+            continue
+        key, value = line.split("=", 1)
+        key = key.removeprefix("export ")
+        if not key:
+            problems.append(f"line {n}: empty key")
+        elif " " in key or "\t" in key:
+            problems.append(f"line {n}: {key.split()[0]}...: the key has a space")
+        elif value[:1] in (" ", "\t"):
+            problems.append(f"line {n}: {key}: the value starts with a space (remove it, or put the value in quotes)")
+    return problems
+
+
+def model_log(name: str) -> Path:
+    return LOCAL / name / "logs" / "server.log"
+
+
+def start_model(model: dict) -> bool:
+    agent_start(label(model["name"]), [str(MAC_PY), "run", model["name"]], model_log(model["name"]))
+    return wait_healthy(model["port"], model["health"], model.get("health_timeout_s", 60))
+
+
+def restart_model(model: dict) -> bool:
+    if not agent_loaded(label(model["name"])):
+        return start_model(model)
+    agent_restart(label(model["name"]))
+    return wait_healthy(model["port"], model["health"], model.get("health_timeout_s", 60))
+
+
+def cmd_install(name: str) -> int:
+    model = model_named(name)
+    return hooks(model).install(ctx_for(model, ROOT))
+
+
+def cmd_start(name: str, restart: bool = False) -> int:
+    require_deploy_clone()
+    model = model_named(name)
+    if (restart_model if restart else start_model)(model):
+        print(f"{name}: healthy on 127.0.0.1:{model['port']}")
+        return 0
+    print(f"{name}: not healthy after {model.get('health_timeout_s', 60)} s. Log: {model_log(name)}", file=sys.stderr)
+    return 1
+
+
+def cmd_stop(name: str) -> int:
+    require_deploy_clone()
+    model_named(name)
+    agent_stop(label(name))
+    print(f"{name}: stopped")
+    return 0
+
+
+def cmd_test(name: str, port: int | None) -> int:
+    model = model_named(name)
+    return hooks(model).test(ctx_for(model, ROOT, port))
+
+
+def tail(log: Path, lines: int = 40) -> str:
+    return "\n".join(log.read_text(errors="replace").splitlines()[-lines:]) if log.exists() else f"no log yet: {log}"
+
+
+def cmd_logs(name: str) -> int:
+    model_named(name)
+    print(tail(model_log(name)))
+    return 0
+
+
+def state_text(name: str) -> str:
+    s = agent_state(label(name))
+    return f"{s.get('state', '?')}, pid {s.get('pid', '-')}, last exit {s.get('last exit code', '-')}" if s else "not loaded"
+
+
+def cmd_status() -> int:
+    for m in load_models(ROOT):
+        print(f"{m['name']}: serve {str(m.get('serve', False)).lower()}, {state_text(m['name'])}, "
+              f"port {m['port']}, health {health_code(m['port'], m['health'])}")
+    print(f"gateway: {state_text('gateway')}, port {GATEWAY_PORT}, health {health_code(GATEWAY_PORT, '/gateway/health')}")
+    print(f"tunnel: {state_text('tunnel')}")
+    print(f"runner: {state_text('runner')}")
+    sha = LOCAL / "deployed-sha"
+    print(f"deployed-sha: {sha.read_text().strip() if sha.exists() else 'none'}")
+    return 0
+
+
+def memory_limit() -> float:
+    return float(os.environ.get("MAC_MEMORY_GB") or 16)
+
+
+def cmd_doctor() -> int:
+    import platform
+    env_file = ROOT / ".env"
+    env_problems = caddy_env_problems(env_file.read_text()) if env_file.exists() else [".env is missing"]
+    key_error = check_key(os.environ.get("LOCAL_API_KEY"))
+    try:
+        model_errors = validate(load_models(ROOT), ROOT, memory_limit())
+    except ValueError as e:  # a bad MAC_MEMORY_GB or a broken model.json
+        model_errors = [str(e)]
+    checks = [
+        ("Apple Silicon (arm64)", platform.machine() == "arm64", "run on a Mac with an M chip"),
+        ("uv on the PATH", bool(shutil.which("uv")), "brew install uv"),
+        ("ffmpeg on the PATH", bool(shutil.which("ffmpeg")), "brew install ffmpeg"),
+        ("caddy on the PATH", bool(shutil.which("caddy")), "brew install caddy"),
+        ("cloudflared on the PATH", bool(shutil.which("cloudflared")), "brew install cloudflared"),
+        ("10 GB free disk", shutil.disk_usage(ROOT).free >= 10e9, "free disk space"),
+        ("LOCAL_API_KEY set, 32+ characters", key_error is None, key_error or ""),
+        (".env readable by Caddy", not env_problems, "; ".join(env_problems)),
+        ("model.json files valid", not model_errors, "; ".join(model_errors)),
+        (f"deploy clone is {deploy_dir()}", ROOT.resolve() == deploy_dir(),
+         "only a note for a developer clone: start, stop and deploy run from the deploy clone (MAC_DEPLOY_DIR)"),
+    ]
+    for old in OLD_AGENTS:
+        checks.append((f"old agent {old} removed", not agent_loaded(old),
+                       f"launchctl bootout {domain(old)} && rm ~/Library/LaunchAgents/{old}.plist"))
+    for name, ok, fix in checks:
+        mark = "ok  " if ok else "note" if name.startswith("deploy clone") else "FAIL"
+        print(f"{mark} {name}" + ("" if ok else f"\n     {'' if mark == 'note' else 'fix: '}{fix}"))
+    return 0 if all(ok for name, ok, _ in checks if not name.startswith("deploy clone")) else 1
+
+
+def cmd_uninstall(name: str | None) -> int:
+    require_deploy_clone()
+    if name:
+        model_named(name)
+        agent_stop(label(name))
+        shutil.rmtree(LOCAL / name, ignore_errors=True)
+        print(f"{name}: stopped, deleted {LOCAL / name}")
+        return 0
+    for m in load_models(ROOT):
+        agent_stop(label(m["name"]))
+    for other in ("gateway", "tunnel", "runner"):
+        agent_stop(label(other))
+    shutil.rmtree(LOCAL, ignore_errors=True)
+    print(f"every agent stopped, deleted {LOCAL}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
-    c = sub.add_parser("run", help="run a model server in the foreground (the LaunchAgent runs this)")
-    c.add_argument("model")
-    c.add_argument("--port", type=int)
-    c.set_defaults(fn=lambda a: cmd_run(a.model, a.port))
+
+    def add(name, fn, helptext, model=False, port=False, optional_model=False):
+        c = sub.add_parser(name, help=helptext)
+        if model:
+            c.add_argument("model")
+        if optional_model:
+            c.add_argument("model", nargs="?")
+        if port:
+            c.add_argument("--port", type=int, help="another port, for a test from a developer clone")
+        c.set_defaults(fn=fn)
+        return c
+
+    add("run", lambda a: cmd_run(a.model, a.port), "run a model server in the foreground (the LaunchAgent runs this)",
+        model=True, port=True)
+    add("install", lambda a: cmd_install(a.model), "venv and weights of a model", model=True)
+    add("start", lambda a: cmd_start(a.model), "start the agent of a model and wait for health", model=True)
+    add("restart", lambda a: cmd_start(a.model, restart=True), "restart a model and wait for health", model=True)
+    add("stop", lambda a: cmd_stop(a.model), "stop the agent of a model", model=True)
+    add("test", lambda a: cmd_test(a.model, a.port), "test a running model", model=True, port=True)
+    add("logs", lambda a: cmd_logs(a.model), "the last 40 lines of the server log", model=True)
+    add("status", lambda a: cmd_status(), "every model, the gateway, the tunnel, the runner, the deployed SHA")
+    add("doctor", lambda a: cmd_doctor(), "read-only checks, with the fix for each failure")
+    add("uninstall", lambda a: cmd_uninstall(a.model), "remove 1 model, or the whole Mac run", optional_model=True)
     return p
 
 

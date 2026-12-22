@@ -98,5 +98,57 @@ class Core(unittest.TestCase):
         ex.assert_called_once_with("/bin/echo", ["/bin/echo", "9001"], {"PATH": "/bin"})
 
 
+class Commands(unittest.TestCase):
+    def test_check_key(self):
+        self.assertIsNotNone(m.check_key(None))
+        self.assertIsNotNone(m.check_key(""))
+        self.assertIsNotNone(m.check_key("k" * 31))
+        self.assertIsNone(m.check_key("k" * 32))
+
+    def test_caddy_env_problems(self):
+        text = "# c\n\nexport A=1\nB=\"x # y\"\nC=v # note\nD=   SECRETD # note\nE\nF G=SECRETF\nH=\n"
+        p = m.caddy_env_problems(text)
+        self.assertEqual([x.split(":")[0] for x in p], ["line 6", "line 7", "line 8"])
+        self.assertIn("D", p[0])  # the key name is in the text
+        self.assertNotIn("SECRET", " ".join(p))  # a key name and a reason, never a value
+
+    def test_start_waits_for_health_and_fails_when_unhealthy(self):
+        with mock.patch.object(m, "ROOT", FIX), mock.patch.object(m, "require_deploy_clone"), \
+                mock.patch.object(m, "agent_start") as st, mock.patch.object(m, "wait_healthy", return_value=False) as wh:
+            self.assertEqual(m.cmd_start("a"), 1)
+        self.assertEqual(st.call_args.args[0], "com.custom-models.a")
+        self.assertEqual(st.call_args.args[1][1:], ["run", "a"])
+        wh.assert_called_once_with(9001, "/health", 5)
+        with mock.patch.object(m, "ROOT", FIX), mock.patch.object(m, "require_deploy_clone"), \
+                mock.patch.object(m, "agent_start"), mock.patch.object(m, "wait_healthy", return_value=True):
+            self.assertEqual(m.cmd_start("a"), 0)
+
+    def test_start_needs_the_deploy_clone(self):
+        with mock.patch.dict(os.environ, {"MAC_DEPLOY_DIR": "/nowhere"}), mock.patch.object(m, "agent_start") as st, \
+                self.assertRaises(SystemExit) as e:
+            m.cmd_start("a")
+        self.assertEqual(e.exception.code, 2)
+        st.assert_not_called()
+
+    def test_restart_starts_when_not_loaded(self):
+        with mock.patch.object(m, "agent_loaded", return_value=False), mock.patch.object(m, "agent_start") as st, \
+                mock.patch.object(m, "agent_restart") as rs, mock.patch.object(m, "wait_healthy", return_value=True):
+            self.assertTrue(m.restart_model(m.load_models(FIX)[0]))
+        st.assert_called_once()
+        rs.assert_not_called()
+
+    def test_status_never_prints_env_block(self):
+        out = "x = {\n\tstate = running\n\tpid = 42\n\tenvironment = {\n\t\tLOCAL_API_KEY=secret\n\t}\n}"
+        with mock.patch.object(m, "ROOT", FIX), mock.patch.object(m, "LOCAL", FIX / ".local"), \
+                mock.patch.object(m, "launchctl", return_value=done(0, out)), \
+                mock.patch.object(m, "http_status", return_value=200), mock.patch("builtins.print") as pr:
+            m.cmd_status()
+        text = "\n".join(str(c.args[0]) for c in pr.call_args_list)
+        self.assertNotIn("KEY=", text)
+        self.assertNotIn("secret", text)
+        self.assertIn("a: serve true, running, pid 42", text)
+        self.assertIn("deployed-sha: none", text)
+
+
 if __name__ == "__main__":
     unittest.main()
