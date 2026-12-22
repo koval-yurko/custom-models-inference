@@ -209,6 +209,27 @@ class Tunnel(unittest.TestCase):
         st.assert_not_called()
 
 
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.text = (m.ROOT / m.WORKFLOW).read_text()
+
+    def test_workflow_paths_match_watch_lists(self):
+        self.assertEqual(sorted(m.workflow_paths(self.text)), m.expected_paths(m.load_models(m.ROOT)))
+
+    def test_workflow_is_safe(self):
+        for bad in ("pull_request", "secrets.", "actions/checkout"):
+            self.assertNotIn(bad, self.text)
+        for good in ("branches: [master]", "workflow_dispatch", "cancel-in-progress: false", "contents: read",
+                     "[self-hosted, macOS, ARM64, local-mac]", 'deploy "$GITHUB_SHA"'):
+            self.assertIn(good, self.text)
+
+    def test_workflow_paths_parser(self):
+        text = 'on:\n  push:\n    paths:\n      - "a/**"\n      - "b.yml"\n  workflow_dispatch:\n'
+        self.assertEqual(m.workflow_paths(text), ["a/**", "b.yml"])
+        self.assertEqual(m.workflow_paths("on: push\n"), [])
+        self.assertEqual(m.expected_paths([{"watch": ["x/", "y"]}]), [m.WORKFLOW, "local-mac/**", "x/**", "y/**"])
+
+
 class Runner(unittest.TestCase):
     def test_install_writes_the_runner_plist(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "RUNNER_DIR", Path(d) / "actions-runner"), \

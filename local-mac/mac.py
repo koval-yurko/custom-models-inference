@@ -637,6 +637,29 @@ def cmd_apply(sha: str, from_sha: str, force: set[str], rollback: bool) -> int:
     return 0
 
 
+WORKFLOW = ".github/workflows/local-mac.yml"
+
+
+def workflow_paths(text: str) -> list[str]:
+    """The quoted items of the `paths:` block list of the workflow (no YAML reader in the standard library)."""
+    lines = text.splitlines()
+    start = next((i for i, x in enumerate(lines) if x.strip() == "paths:"), None)
+    if start is None:
+        return []
+    out = []
+    for x in lines[start + 1:]:
+        m = re.match(r'^\s*-\s*"([^"]+)"\s*$', x)
+        if not m:
+            break
+        out.append(m.group(1))
+    return out
+
+
+def expected_paths(models: list[dict]) -> list[str]:
+    """Each watch folder as <folder>**, plus local-mac/** and the workflow file. Sorted."""
+    return sorted({w.rstrip("/") + "/**" for m in models for w in m.get("watch", [])} | {"local-mac/**", WORKFLOW})
+
+
 RUNNER_DIR = Path.home() / "actions-runner"
 RUNNER_LOG = LOCAL / "logs" / "runner.log"
 
