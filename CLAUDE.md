@@ -22,7 +22,7 @@ Weights flow: Hugging Face → `weights-copy` job (GCS FUSE) → `<project_id>-m
 
 ## Commands
 
-Terraform (remote runs on HCP) and `scripts/hcp-sync.py` are the tools (no Makefile, no CI).
+Terraform (remote runs on HCP) and `scripts/hcp-sync.py` are the tools (no Makefile). GitHub Actions runs only the PR review (`pr-agents.yml`) and the local Mac deploy (`local-mac.yml`), no build or test job.
 
 ```sh
 terraform fmt -recursive                      # from repo root
