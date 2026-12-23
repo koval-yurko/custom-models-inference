@@ -20,7 +20,7 @@ const speakers = new Map(); // speaker library: id -> {id, name, created, sample
 const notFound = (msg) => ({ error: { code: 404, message: msg, status: "NOT_FOUND" } });
 // The speakers that a run uses (services/stt_api/stt_api/speakers.py known_speakers): with samples, all or the subset.
 const runSpeakers = (j) => j.diarization && j.speakers !== false ? [...speakers.values()].filter((p) => p.samples.some((x) => x.audio) && (!Array.isArray(j.speakers) || j.speakers.includes(p.id))) : [];
-// A fixed 2-speaker answer in the speech engine shape (services/speech_engine/speech_engine/logic.py). run > 0 marks a saved version, so 2 versions differ.
+// A fixed 2-speaker answer in the speech engine shape (shared/speech_engine/speech_engine/logic.py). run > 0 marks a saved version, so 2 versions differ.
 function gemini(j, run = 0) {
   const diar = j.generation_config?.transcription_config?.mode?.diarization_mode === "speaker";
   const turns = [["spk_1", 0.1, `Hello there, this is the mock${run ? ` run ${run}` : ""}.`], ["spk_2", 2.5, `Hi! The input was ${j.input?.[0]?.type}.`], ["spk_1", 5.0, "Goodbye."]];

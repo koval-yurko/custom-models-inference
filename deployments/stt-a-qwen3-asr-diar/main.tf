@@ -71,7 +71,7 @@ module "model" {
   }
 
   spec = {
-    # Own image, built by services/speech_engine/cloudbuild.yaml into the infra/core models repo.
+    # Own image, built by shared/speech_engine/cloudbuild.yaml into the infra/core models repo.
     image = { own = "stt-a-qwen3-asr-diar:${var.image_tag}" }
     # No args: speech_engine/main.py reads PORT (or AIP_HTTP_PORT) and MODEL (or AIP_STORAGE_URI) itself.
     args = []

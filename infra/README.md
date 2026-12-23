@@ -724,7 +724,7 @@ Each filter is `<resource_filter> AND (textPayload:"<text>" OR jsonPayload.messa
 | `tts-a-kokoro-cpu` | `STARTUP HTTP probe succeeded` (Cloud Run system log) | Uvicorn logs `Application startup complete.` before the probe passes |
 | `llm-a-gemma4-12b-vllm` | `Application startup complete.` | vLLM loads the model before it starts uvicorn |
 | `llm-b-qwen35-9b-fastapi` | `engine ready` | `image/app.py` prints it after the engine loads. Uvicorn starts first |
-| `stt-a-qwen3-asr-diar` | `models ready` | `services/speech_engine/speech_engine/main.py` prints it after the 3 models load. Uvicorn starts first |
+| `stt-a-qwen3-asr-diar` | `models ready` | `shared/speech_engine/speech_engine/main.py` prints it after the 3 models load. Uvicorn starts first |
 
 `scripts/vertex.py` uses the Vertex AI v1beta1 API. There, container logs are off by default, and `disableContainerLogging = false` has no effect. The `platform-vertex` module sets `enableContainerLogging = true`. A model deployed before 2026-11-20 has no container logs: deploy it again once.
 

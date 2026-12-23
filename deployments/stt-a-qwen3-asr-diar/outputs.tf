@@ -9,7 +9,7 @@ output "endpoint_dns" {
 }
 
 output "image" {
-  description = "Image name and tag in the models repo. services/speech_engine/cloudbuild.yaml must push this tag before apply and deploy."
+  description = "Image name and tag in the models repo. shared/speech_engine/cloudbuild.yaml must push this tag before apply and deploy."
   value       = "stt-a-qwen3-asr-diar:${var.image_tag}"
 }
 

@@ -8,7 +8,7 @@
   "health_timeout_s": 300,
   "watch": [
     "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/",
-    "deployments/stt-a-qwen3-asr-diar/services/speech_engine/",
+    "shared/speech_engine/",
     "deployments/stt-b-whisper-turbo-fastapi/local-mac/"
   ]
 }
