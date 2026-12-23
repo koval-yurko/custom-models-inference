@@ -1,7 +1,6 @@
 {
   "name": "tts-b",
   "serve": true,
-  "default": false,
   "port": 8689,
   "memory_gb": 7,
   "health": "/health",

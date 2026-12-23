@@ -4,7 +4,7 @@ This folder holds the Mac run of TTS-B: Qwen3-TTS 1.7B Base on `mlx-audio` (Appl
 
 | File | Does |
 |---|---|
-| `model.json` | The settings: port 8689, not the default model of the gateway (the prefix `/tts-b/` is required), 7 GB memory, the health path, and the watched path of the deploy |
+| `model.json` | The settings: port 8689 (gateway prefix `/tts-b/`), 7 GB memory, the health path, and the watched path of the deploy |
 | `model.py` | The hooks: `install` (venv and weights), `command` (the server argv and env), `test` (a voice clone to `/v1/audio/speech`, then a file path in `ref_audio` must get `400`) |
 | `server.py` | The server. It runs in the venv, so it imports FastAPI and `mlx-audio`. It loads 1 pinned model and takes only the TTS-B fields |
 | `requirements.txt` | `mlx-audio[server]` (pinned). The server extra adds FastAPI and uvicorn |

@@ -103,7 +103,7 @@ Research 19 put Caddy on port 8680 and needed 1 change of the tunnel origin in t
 }
 ```
 
-- `default: true` on exactly 1 served model gives it the paths without a prefix.
+- `default: true` on exactly 1 served model gives it the paths without a prefix. Changed 2026-12-24: the field is removed, there is no default model, and a path without a model prefix gets `404`. The hostname is `models.kovalchuk.win`.
 - `memory_gb` is an estimate of the peak memory. `deploy` fails before any restart when the sum over served models is above `MAC_MEMORY_GB` (`.env`, default 16).
 - `health_timeout_s` is the wait for `200` on `health` after a start or restart (my call: the first STT-B start loads 3 models).
 
@@ -176,9 +176,9 @@ My calls on details, after the review:
 - Global options: `admin off` (no admin API on `localhost:2019`) and `persist_config off` (no `autosave.json`). With no admin API, `caddy reload` is not possible, so **`gateway reload` = write the Caddyfile, then `launchctl kickstart -k` of the gateway agent**, then wait until `/health` answers. A gateway restart closes the open connections for about 1 s. It happens only when the route set or `local-mac/` changes.
 - Caddy listens on `127.0.0.1:8687`.
 - Key check: an `expression` matcher (CEL) compares the request to `{env.LOCAL_API_KEY}`, and is false when that value is empty. It accepts the same 3 forms as the cloud gateway and today's engine: `x-api-key: <key>`, `Authorization: Bearer <key>`, `Authorization: Token <key>`. A WebSocket upgrade uses the same headers. Wrong or missing key: `401` before the upgrade. Today `access.py` closes the WebSocket before accept, so a client with a bad key also gets a failed handshake today. Clients with the right key see no change.
-- No key for `/health`, `/ping` and `/<model>/health`.
+- No key for `/<model>/health` and `/gateway/health` (`/health` and `/ping` were open until 2026-12-24).
 - `OPTIONS` answers `204` with the CORS headers, and every answer gets the CORS headers. The values are the ones of `access.py` today, with 1 change (my call): the allowed methods are `GET, POST, PUT, DELETE, OPTIONS`, because the speaker library has `PUT` and `DELETE` routes and gate 6 tests a `DELETE`.
-- `/<model>/*` goes to that model with the prefix removed (`handle_path`). Other paths go to the default model.
+- `/<model>/*` goes to that model with the prefix removed (`handle_path`). Other paths get `404` (until 2026-12-24 they went to the default model).
 - When the gateway agent is not running, `reload` starts it.
 
 ### Workflow (PR 2, questions 2 and 3)

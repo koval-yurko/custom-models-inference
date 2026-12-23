@@ -316,7 +316,7 @@ The warm time stays far below the 120 s that Meetily waits for 1 part.
 
 The same engine runs on an Apple Silicon Mac (MPS), with live streaming and a speaker for each word, at no GPU cloud cost. Design: [`docs/specs/2026-12-22-local-mac-deploy-design.md`](../../docs/specs/2026-12-22-local-mac-deploy-design.md) (the deploy and the gateway) and [`docs/specs/2026-12-15-stt-b-local-mac-design.md`](../../docs/specs/2026-12-15-stt-b-local-mac-design.md) (the engine on MPS). Decisions and evidence: [research 19](../../docs/research/19-local-mac-deploy.md) and [research 18](../../docs/research/18-stt-b-local-mac.md).
 
-This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes to the local gateway (Caddy) on `127.0.0.1:8687`. The gateway checks `LOCAL_API_KEY` and adds the CORS headers. It sends `/stt-b/*` (prefix removed) and every other path to the engine on `127.0.0.1:8688`. The engine has no key check. No API Gateway and no CORS proxy are in the path, and the cloud does not change.
+This is an exception to the rule "clients reach a model only through its API Gateway". A Cloudflare Tunnel goes to the local gateway (Caddy) on `127.0.0.1:8687`. The gateway checks `LOCAL_API_KEY` and adds the CORS headers. It sends `/stt-b/*` (prefix removed) to the engine on `127.0.0.1:8688`. A path without the `/stt-b/` prefix gets `404`. The engine has no key check. No API Gateway and no CORS proxy are in the path, and the cloud does not change.
 
 - Setup, the deploy clone, the `.env` lines, the tunnel and every `mac.py` command: [`local-mac/README.md`](../../local-mac/README.md).
 - The Mac files of STT-B (`model.json`, `model.py`, `requirements.txt`) and the Mac switches of the engine: [`local-mac/README.md`](local-mac/README.md) of this deployment.
@@ -341,10 +341,10 @@ A call through the gateway on the Mac (the key goes from `.env` into a shell var
 
 ```sh
 KEY=$(grep '^LOCAL_API_KEY=' .env | cut -d= -f2- | cut -d' ' -f1)
-curl -sS http://127.0.0.1:8687/health
+curl -sS http://127.0.0.1:8687/stt-b/health
 curl -sS http://127.0.0.1:8687/stt-b/v1/audio/transcriptions -X POST -o /dev/null -w '%{http_code}\n'   # no key: 401
 GATEWAY_API_KEY=$KEY .local/stt-b/venv/bin/python deployments/stt-b-whisper-turbo-fastapi/tools/listen_client.py \
-  --url ws://127.0.0.1:8687/v1/listen --wav .local/stt-b/data/two-voices.wav --gate 3
+  --url ws://127.0.0.1:8687/stt-b/v1/listen --wav .local/stt-b/data/two-voices.wav --gate 3
 ```
 
 A test before a merge, from a developer clone, on another port (no agent, no gateway):
@@ -377,11 +377,11 @@ These results are from the first Mac run (research 18), before the local gateway
 
 ### Tunnel (access from outside)
 
-The tunnel goes to the gateway: its public hostname has the service `http://127.0.0.1:8687`. Setup and the `mac.py tunnel` commands: [`local-mac/README.md`](../../local-mac/README.md). Check: `curl -i https://<tunnel hostname>/v1/audio/transcriptions` without a key gives `401` (with CORS headers). `GET /health` and `GET /ping` need no key.
+The tunnel goes to the gateway: its public hostname has the service `http://127.0.0.1:8687`. Setup and the `mac.py tunnel` commands: [`local-mac/README.md`](../../local-mac/README.md). The hostname is `models.kovalchuk.win`. Check: `curl -i https://models.kovalchuk.win/stt-b/v1/audio/transcriptions` without a key gives `401` (with CORS headers). `GET /stt-b/health` needs no key.
 
 Key forms: `x-api-key`, `Authorization: Bearer <key>` and `Authorization: Token <key>`. A WebSocket with a wrong or missing key gets HTTP `401` from the gateway before the upgrade.
 
-Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8687` on the Mac (with the key), or to Modal.
+Limits: Cloudflare closes an idle WebSocket after about 100 s, and accepts a request body up to 100 MB. A sleeping Mac does not answer. The engine accepts files of up to 2 hours, but through the tunnel a file job must answer in about 100 s (gate 9). Send long files to `http://127.0.0.1:8687/stt-b` on the Mac (with the key), or to Modal.
 
 ### Speaker library (local)
 
@@ -390,15 +390,15 @@ The Mac run has its own speaker library in `.local/stt-b/speakers/` (`SPEAKERS_D
 - A sample upload sends the audio clip (1 to 30 s, any ffmpeg format) as the body of `POST /v1beta/speakers/<id>/samples`. The engine embeds it at once, so the models must be loaded (else `503`).
 - `GET /v1beta/speakers/<id>/samples/<sample_id>/audio` answers with the 16 kHz mono WAV, not with a URL.
 
-Add a speaker and 1 sample (on the Mac; through the tunnel, use `https://<tunnel hostname>`):
+Add a speaker and 1 sample (on the Mac; through the tunnel, use `https://models.kovalchuk.win/stt-b`):
 
 ```sh
 KEY=$(grep '^LOCAL_API_KEY=' .env | cut -d= -f2- | cut -d' ' -f1)
-ID=$(curl -sS -X POST http://127.0.0.1:8687/v1beta/speakers -H "x-api-key: $KEY" -H 'content-type: application/json' \
+ID=$(curl -sS -X POST http://127.0.0.1:8687/stt-b/v1beta/speakers -H "x-api-key: $KEY" -H 'content-type: application/json' \
   -d '{"name": "Anna"}' | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
-curl -sS -X POST "http://127.0.0.1:8687/v1beta/speakers/$ID/samples" -H "x-api-key: $KEY" -H 'content-type: audio/wav' \
+curl -sS -X POST "http://127.0.0.1:8687/stt-b/v1beta/speakers/$ID/samples" -H "x-api-key: $KEY" -H 'content-type: audio/wav' \
   --data-binary @anna-10s.wav
-curl -sS http://127.0.0.1:8687/v1beta/speakers -H "x-api-key: $KEY"
+curl -sS http://127.0.0.1:8687/stt-b/v1beta/speakers -H "x-api-key: $KEY"
 ```
 
 A live client gets the library with `POST /v1beta/speakers/known` (vectors only) and sends it as `Configure` on `/v1/listen/speakers`. The answer holds voice vectors: do not save it to a file. `local-mac/mac.py uninstall stt-b` deletes `.local/stt-b/` and the library with it.
@@ -407,11 +407,11 @@ A live client gets the library with `POST /v1beta/speakers/known` (vectors only)
 
 | Setting | Value |
 |---|---|
-| Base URL | `https://<tunnel hostname>` (no `/modal` prefix) |
-| Live URL | `wss://<tunnel hostname>/v1/listen`, or `wss://<tunnel hostname>/v1/listen/speakers` for a speaker on each word |
+| Base URL | `https://models.kovalchuk.win/stt-b` |
+| Live URL | `wss://models.kovalchuk.win/stt-b/v1/listen`, or `wss://models.kovalchuk.win/stt-b/v1/listen/speakers` for a speaker on each word |
 | Key | `Authorization: Token <key>` (or `x-api-key`) |
 | Keep alive | Send `{"type":"KeepAlive"}` during silence, at least every 30 s |
-| Speaker library | `https://<tunnel hostname>/v1beta/speakers` (the local library, see "Speaker library (local)") |
+| Speaker library | `https://models.kovalchuk.win/stt-b/v1beta/speakers` (the local library, see "Speaker library (local)") |
 
 ## Destroy
 

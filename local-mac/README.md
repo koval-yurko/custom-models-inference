@@ -16,12 +16,13 @@ All Mac-only code is in folders named `local-mac/`:
 flowchart LR
     C["Client<br/>(Meetily, UI, curl)"] -->|"HTTPS / WSS<br/>+ LOCAL_API_KEY"| CF["Cloudflare Tunnel<br/>(cloudflared agent)"]
     CF --> GW["Gateway (Caddy)<br/>127.0.0.1:8687<br/>key check, CORS"]
-    GW -->|"/stt-b/* (prefix removed)<br/>and every other path"| S["STT-B engine<br/>127.0.0.1:8688"]
+    GW -->|"/stt-b/* (prefix removed)"| S["STT-B engine<br/>127.0.0.1:8688"]
+    GW -->|"/tts-b/* (prefix removed)"| T["TTS-B server<br/>127.0.0.1:8689"]
 ```
 
 - Each process is 1 LaunchAgent: `com.custom-models.<model>`, `com.custom-models.gateway`, `com.custom-models.tunnel`. A plist runs `mac.py run <model>` (or `gateway run`, `tunnel run`). That command loads `.env` and replaces itself with the server. launchd starts it at login and after a crash. No secret is in a plist.
-- The gateway checks the key in 3 forms: `x-api-key: <key>`, `Authorization: Bearer <key>`, `Authorization: Token <key>`. A missing or wrong key gets `401`, also on a WebSocket upgrade. `/health`, `/ping`, `/<model>/health` and `/gateway/health` need no key. `OPTIONS` gets `204`. Every answer has the CORS headers.
-- `/<model>/*` goes to that model with the prefix removed. Every other path goes to the model with `"default": true`.
+- The gateway checks the key in 3 forms: `x-api-key: <key>`, `Authorization: Bearer <key>`, `Authorization: Token <key>`. A missing or wrong key gets `401`, also on a WebSocket upgrade. `/<model>/health` and `/gateway/health` need no key. `OPTIONS` gets `204`. Every answer has the CORS headers.
+- The public hostname is `https://models.kovalchuk.win`. Every call needs the model prefix: `/<model>/*` goes to that model with the prefix removed. There is no default model: any other path gets `404` (`{"error":"unknown model: use /<model>/..."}`). Example: `https://models.kovalchuk.win/stt-b/v1/audio/transcriptions`.
 - Caddy reads `LOCAL_API_KEY` from the deploy clone `.env` itself (`--envfile`), at each request. The Caddyfile (`.local/Caddyfile`) has no key.
 - Everything binds to `127.0.0.1`. No port is open to the network.
 
@@ -175,7 +176,7 @@ Run `local-mac/mac.py <command>` from the root of a clone. "Deploy clone" means 
 1. Stop when the clone has local changes (`git status`, untracked files are ignored).
 2. With a SHA: `git fetch origin master` and `git checkout --detach <sha>`.
 3. Replace itself with the `mac.py` of that commit (hidden command `apply`), so a change to `mac.py` acts in the same deploy.
-4. Check every `model.json`: unique names and ports, exactly 1 default among served models, `watch` paths exist, the memory sum.
+4. Check every `model.json`: unique names and ports, `watch` paths exist, the memory sum.
 5. Stop each model with `"serve": false` that has an agent.
 6. Each served model that is not loaded starts. Each served model whose `watch` paths, `model.json` or `model.py` changed since `.local/deployed-sha` restarts. Each start or restart runs `install`, waits for health and runs `test`. The first deploy (no `deployed-sha`) counts every served model as changed.
 7. Restart the gateway when the Caddyfile text changed, `local-mac/` changed, a model stopped or started, or the gateway is not loaded.
@@ -192,7 +193,6 @@ A failure before any change on the Mac (for example the step 4 check, or an `ins
    |---|---|
    | `name` | The model name: the agent label, the gateway prefix `/<name>/`, the folder `.local/<name>/` |
    | `serve` | `true` to run it. `false`, merged, stops it at the next deploy |
-   | `default` | `true` on exactly 1 served model: it answers the paths with no prefix |
    | `port` | A free port on `127.0.0.1`, not 8687 (the gateway) |
    | `memory_gb` | An estimate of the peak memory |
    | `health`, `health_timeout_s` | The health path, and the wait for `200` after a start |

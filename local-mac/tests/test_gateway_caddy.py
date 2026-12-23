@@ -63,7 +63,7 @@ class Gateway(unittest.TestCase):
     def setUpClass(cls):
         cls.stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
         threading.Thread(target=cls.stub.serve_forever, daemon=True).start()
-        cls.models = [{"name": "stt-b", "port": cls.stub.server_port, "serve": True, "default": True},
+        cls.models = [{"name": "stt-b", "port": cls.stub.server_port, "serve": True},
                       {"name": "off", "port": 1, "serve": False}]
         cls.port = free_port()
         cls.caddy, cls.dir = start_caddy(m.caddyfile(cls.models, cls.port), f"# test\nLOCAL_API_KEY={KEY}\n", cls.port)
@@ -83,33 +83,37 @@ class Gateway(unittest.TestCase):
     def test_key_forms(self):
         for h in ({"x-api-key": KEY}, {"Authorization": f"Bearer {KEY}"}, {"Authorization": f"bearer {KEY}"},
                   {"Authorization": f"Token {KEY}"}, {"Authorization": f"TOKEN {KEY}"}):
-            self.assertEqual(call(self.port, "/v1/x", headers=h)[0], 200, h)
+            self.assertEqual(call(self.port, "/stt-b/v1/x", headers=h)[0], 200, h)
         for h in ({}, {"x-api-key": "wrong"}, {"x-api-key": KEY + "x"}, {"Authorization": f"Bearer x{KEY}"},
                   {"Authorization": f"Basic {KEY}"}, {"Authorization": KEY}, {"x-api-key": ""}):
-            code, headers, body = call(self.port, "/v1/x", headers=h)
+            code, headers, body = call(self.port, "/stt-b/v1/x", headers=h)
             self.assertEqual((code, json.loads(body)), (401, {"error": "unauthorized"}), h)
             self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
 
     def test_any_host_header(self):
-        self.assertEqual(call(self.port, "/v1/x", headers={"x-api-key": KEY, "Host": "example.trycloudflare.com"})[0], 200)
+        self.assertEqual(call(self.port, "/stt-b/v1/x", headers={"x-api-key": KEY, "Host": "example.trycloudflare.com"})[0], 200)
 
-    def test_prefix_removed_and_default(self):
+    def test_prefix_removed_and_no_default(self):
         self.assertEqual(self.seen("/stt-b/v1/x?a=1")["path"], "/v1/x?a=1")
-        self.assertEqual(self.seen("/v1/x")["path"], "/v1/x")
-        self.assertEqual(self.seen("/off/v1/x")["path"], "/off/v1/x")  # a stopped model has no route
+        for path in ("/v1/x", "/health", "/off/v1/x"):  # no prefix, or a stopped model: no route
+            code, headers, body = call(self.port, path, headers={"x-api-key": KEY})
+            self.assertEqual((code, json.loads(body)["error"]), (404, "unknown model: use /<model>/..."), path)
+            self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
 
     def test_open_paths_and_options(self):
-        for path in ("/health", "/ping", "/stt-b/health", "/gateway/health"):
+        for path in ("/stt-b/health", "/gateway/health"):
             self.assertEqual(call(self.port, path)[0], 200, path)
+        for path in ("/health", "/ping", "/off/health"):
+            self.assertEqual(call(self.port, path)[0], 401, path)
         code, headers, _ = call(self.port, "/v1/listen", "OPTIONS")
         self.assertEqual(code, 204)
         for k, v in m.CORS.items():
             self.assertEqual(headers[k], v)
-        _, headers, _ = call(self.port, "/v1/x", headers={"x-api-key": KEY})
+        _, headers, _ = call(self.port, "/stt-b/v1/x", headers={"x-api-key": KEY})
         self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST, PUT, DELETE, OPTIONS")
 
     def test_delete_passes_with_key(self):
-        self.assertEqual(self.seen("/v1beta/speakers/1", "DELETE")["method"], "DELETE")
+        self.assertEqual(self.seen("/stt-b/v1beta/speakers/1", "DELETE")["method"], "DELETE")
 
     def test_websocket_upgrade_without_key(self):
         h = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",

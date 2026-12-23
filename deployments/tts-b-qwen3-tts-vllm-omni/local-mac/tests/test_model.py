@@ -43,7 +43,7 @@ class Hooks(unittest.TestCase):
         models = mac.load_models(ROOT)
         self.assertEqual(mac.validate(models, ROOT, 16), [])
         tts = [x for x in models if x["name"] == "tts-b"]
-        self.assertEqual([(x["port"], x.get("default")) for x in tts], [(8689, False)])
+        self.assertEqual([x["port"] for x in tts], [8689])
 
     def test_check_wav(self):
         with tempfile.TemporaryDirectory() as d:

@@ -4,7 +4,7 @@ This folder holds only the Mac parts of STT-B. The shared CLI `local-mac/mac.py`
 
 | File | Does |
 |---|---|
-| `model.json` | The settings: port 8688, the default model of the gateway, 5 GB memory, the health path, and the watched paths of the deploy |
+| `model.json` | The settings: port 8688 (gateway prefix `/stt-b/`), 5 GB memory, the health path, and the watched paths of the deploy |
 | `model.py` | The hooks: `install` (venv and weights), `command` (the server argv and env), `test` (a 2-voice file to `/v1/audio/transcriptions`) |
 | `requirements.txt` | The engine requirements plus `torch` and `torchaudio`. The cloud image gets `torch` from its base image |
 | `tests/test_model.py` | Unit tests. `scripts/check.py` runs them |
