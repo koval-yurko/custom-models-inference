@@ -1,6 +1,6 @@
 # Research 20: TTS on the local Mac as Qwen3-TTS 1.7B Base on MLX, behind a thin own server
 
-- Status: decided and built, not deployed yet. Gate 3 passes (unit tests and a local run on the M4 Max). Gates 1, 2, 4 and 5 are open. Decided: question 1 A (Qwen3-TTS 1.7B Base), question 2 R1 (`mlx-audio`), question 3 W2 (thin own server), question 5 K1 (keep Modal), question 6 U1 (no UI change). Question 4 has a recommended option (P1). A build card uses the decided options.
+- Status: decided, built and deployed to the Mac (PR #21, merge commit `684ce5a`, 2026-12-23). Gates 2, 3 and 5 pass (section "Evidence: deploy and tunnel checks"). Gates 1 and 4 are open. Decided: question 1 A (Qwen3-TTS 1.7B Base), question 2 R1 (`mlx-audio`), question 3 W2 (thin own server), question 5 K1 (keep Modal), question 6 U1 (no UI change). Question 4 has a recommended option (P1). A build card uses the decided options.
 - Date: 2026-12-23.
 - Cost of this research: $0 (web research, a code read of `mlx-audio` 0.6.13 and a local spike on the developer Mac, no cloud call).
 
@@ -323,6 +323,23 @@ Setup facts for the build:
 | 8 | 2 models in 1 server | Qwen3-TTS 1.7B Base and Kokoro loaded | RSS 5.2 GB |
 
 Clean-up: the spike server is stopped. The spike scripts, the venv and the Kokoro weights are deleted. The Qwen3-TTS weights were in the Hugging Face cache before the spike, so they stay.
+
+## Evidence: deploy and tunnel checks
+
+Date: 2026-12-23. Cost: $0. Deploy clone `~/custom-models-mac`, merge commit `684ce5a` of PR #21.
+
+| Gate | Check | Result |
+|---|---|---|
+| 5 | GitHub Actions run `local-mac` 51380938199 (event `push`) | **Pass.** The job installed the venv, downloaded the weights, started `tts-b`, ran the `test` hook (3.7 s of audio, 24 kHz mono; a file path in `ref_audio` got `400`), reloaded the gateway and wrote `deployed 684ce5a` |
+| 5 | `local-mac/mac.py status` in the deploy clone | **Pass.** `stt-b` and `tts-b` running, health `200`. Gateway running, health `200`. `deployed-sha` is `684ce5a`. The tunnel row shows "not loaded", because the Mac runs its own system `cloudflared` daemon |
+| 5 | Tunnel `GET /tts-b/health` | `200`, model `Qwen/Qwen3-TTS-12Hz-1.7B-Base` |
+| 5 | Tunnel `POST /tts-b/v1/audio/speech`, clone, `wav` | `200`, `audio/wav`, 4.5 s of audio, 24 kHz mono, 1.8 s in total |
+| 5 | Same, `stream: true`, `pcm` | `200`, `audio/pcm`, 4.5 s of audio, 1.6 s in total |
+| 5 | Same, `ref_audio: "/etc/hosts"` | `400`, "ref_audio must be a data URL" |
+| 5 | Same, no key or a wrong key | `401` from the Caddy gateway |
+| 2 | The user listened to the tunnel WAV clip | **Pass** by the user decision. Limit: 1 clip from the Mac, no side-by-side compare with Modal |
+
+Cloudflare blocks the default Python `urllib` user agent with `403` ("error code: 1010"). A script client must send its own `User-Agent` header.
 
 ## Sources
 
