@@ -129,6 +129,15 @@ The deployment must support Vertex AI and Runpod too (decision 2026-11-28). Only
 - Weights: Vertex AI needs a weights copy to `gs://<project_id>-models/tts-b-qwen3-tts/` and a local copy at start (vLLM-Omni cannot read `gs://`). Runpod needs a network volume (`scripts/runpod-weights.py`).
 - The wake-up route (`wake = true`) works on targets that append the path (Modal, Runpod), not on a fixed Vertex AI `:rawPredict` URL.
 
+## Local Mac
+
+The same model runs on an Apple Silicon Mac at no GPU cloud cost: Qwen3-TTS 1.7B Base on `mlx-audio`, behind the local gateway (Caddy) as `/tts-b/`, with `LOCAL_API_KEY`. vLLM-Omni needs CUDA, so the Mac runs a small own server with the same HTTP body (no WebSocket route). Modal stays the place for parallel load and for the time when the Mac is offline. Decisions and evidence: [research 20](../../docs/research/20-tts-local-mac.md).
+
+This is an exception to the rule "clients reach a model only through its API Gateway". See the STT-B README, section [Local Mac](../stt-b-whisper-turbo-fastapi/README.md#local-mac), for the path.
+
+- Setup, the deploy clone, the tunnel and every `mac.py` command: [`local-mac/README.md`](../../local-mac/README.md).
+- The Mac files of TTS-B, the API, the Mac values and the test calls: [`local-mac/README.md`](local-mac/README.md) of this deployment.
+
 ## Destroy
 
 1. Stop the Modal app (a stopped app answers 404).

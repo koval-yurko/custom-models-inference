@@ -1,6 +1,6 @@
 # Research 20: TTS on the local Mac as Qwen3-TTS 1.7B Base on MLX, behind a thin own server
 
-- Status: decided, not built. Decided: question 1 A (Qwen3-TTS 1.7B Base), question 2 R1 (`mlx-audio`), question 3 W2 (thin own server), question 5 K1 (keep Modal), question 6 U1 (no UI change). Question 4 has a recommended option (P1). A build card uses the decided options.
+- Status: decided and built, not deployed yet. Gate 3 passes (unit tests and a local run on the M4 Max). Gates 1, 2, 4 and 5 are open. Decided: question 1 A (Qwen3-TTS 1.7B Base), question 2 R1 (`mlx-audio`), question 3 W2 (thin own server), question 5 K1 (keep Modal), question 6 U1 (no UI change). Question 4 has a recommended option (P1). A build card uses the decided options.
 - Date: 2026-12-23.
 - Cost of this research: $0 (web research, a code read of `mlx-audio` 0.6.13 and a local spike on the developer Mac, no cloud call).
 
@@ -110,7 +110,7 @@ sequenceDiagram
 | `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/model.json` | New. `name` `tts-b`, `serve` `true`, `default` `false`, `port` 8689, `memory_gb` 7, `health` `/health`, `health_timeout_s` 300, `watch` = this folder |
 | `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/model.py` | New hooks. `install`: `uv venv --python 3.12`, `requirements.txt`, `snapshot_download` of the pinned MLX repo and revision to `.local/tts-b/weights/`. `command`: the server on `127.0.0.1:<port>`, `HF_HUB_OFFLINE=1`, allow-listed env. `test`: a `say` clip as `ref_audio`, 1 WAV request, check a 24 kHz WAV with audio |
 | `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/server.py` | New. The thin server of question 3: `POST /v1/audio/speech`, `GET /health`. It runs in the model venv, so it can import FastAPI and `mlx-audio` |
-| `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/requirements.txt` | New. `mlx-audio==0.6.13`, `fastapi`, `uvicorn` (pinned) |
+| `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/requirements.txt` | New. `mlx-audio[server]==0.6.13` (the server extra adds `fastapi` and `uvicorn`) |
 | `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/README.md`, `tests/test_model.py` | New. Install, test call through the tunnel, unit tests of the hooks and of the request checks |
 | `.github/workflows/local-mac.yml` | Add `deployments/tts-b-qwen3-tts-vllm-omni/local-mac/**` to `paths` |
 | `deployments/tts-b-qwen3-tts-vllm-omni/README.md` | New section "Local Mac" with a link to the folder README |
