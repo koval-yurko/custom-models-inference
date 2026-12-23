@@ -12,7 +12,7 @@ Every request from the UI sends the header `x-api-key`. The user enters the key 
 
 ## How to get to it (user POV)
 
-- The `API key` field, with the buttons `Show` and `Clear`, is in the header of every tab.
+- The `API key` field, with the buttons `Show` and `Clear`, is in the header of every tab and of the Home page.
 
 ## Driving it with Paseo browser
 
@@ -28,7 +28,7 @@ The field and both buttons have no accessible name of their own. In the snapshot
 - **Show.** Click the button with the text `Show`. Its text changes to `Hide`, and the field type changes to `text`. Click `Hide` to hide it again.
 - **Persist.** Run `browser_reload`, then `browser_wait` for `No messages yet.`. The notice stays hidden, the field holds 4 characters and its type is `password`.
 - **Clear.** Click the button with the text `Clear`. The field is empty, the notice returns, and `localStorage.getItem('model-test-ui.api-key')` returns `null`.
-- **Wrong key.** Type `wrong` in the header `textbox`. Type `ping` in the message textbox of the LLM tab and press Enter (`browser_keypress` `Enter`). `browser_wait` for `Error: HTTP 403: bad key`. The timings show `HTTP 403`. `grep chat/completions <run_dir>/mock.log` shows a line that ends with `403 bad key`.
+- **Wrong key.** Type `wrong` in the header `textbox`. Type `ping` in the message textbox of the LLM tab and press Enter (`browser_keypress` `Enter`). `browser_wait` for `Error: HTTP 403: bad key`. The timings show `HTTP 403`. `grep chat/completions <run_dir>/mock.log` shows `POST /vertex/v1/chat/completions 403 bad key` (the platform prefix stays in the log).
 - **Replace the key.** `browser_fill` the header `textbox` with `""`, then `browser_type` `test`. `localStorage.getItem('model-test-ui.api-key')` returns `"test"`.
 - **Proof.** Save the screenshot and the panel `innerText` after the wrong-key step, the results of the `browser_evaluate` checks, and the `mock.log` line as `api-key.*` in `<run_dir>/evidence/`.
 

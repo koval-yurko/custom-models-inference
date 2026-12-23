@@ -5,8 +5,9 @@ The STT tab keeps every uploaded audio file and every transcript run (specs: `do
 ## Sub-features
 
 - `stt-upload` sends `POST /v1beta/uploads` (with `name`), the signed `PUT`, then `POST /v1beta/files/<id>/transcribe`. The file card appears with 1 version and `no reference`, and the URL gets the file id and the version id.
-- `stt-again` sends `transcribe` again with the values of "＋ New run" (label), and a new card appears at the top of the history. The URL selects it.
-- `stt-model` (STT-B, spec `docs/specs/2026-11-28-stt-b-design.md`): with 2 or more entries in `features.models`, "＋ New run" has a `Model` select (`STT-A Qwen3-ASR`, `STT-B Whisper turbo`). A model other than STT-A also shows a `VAD` checkbox. `transcribe` gets `model` (and `vad: true` when ticked). The version card shows the model, for example `stt-b +VAD`.
+- `stt-again` sends `transcribe` again with the values of "＋ New run": `Language`, `Speakers`, `Number of speakers`, `Use speaker library`, `Label` (and `VAD` on STT-B). A new card appears at the top of the history. The URL selects it.
+- `stt-model` (STT-B, spec `docs/specs/2026-11-28-stt-b-design.md`): a `Model` select shows only with 2 or more entries in `features.models`. No mock tab has 2, so the mock never shows it. The tab `STT-B mock` (`stt-b-mock`, model `stt-b`, default platform Modal) shows a `VAD` checkbox. `transcribe` gets `"model":"stt-b"` (and `"vad":true` when ticked). The version card shows `stt-b +VAD`.
+- `stt-shared-files`: `stt-mock` and `stt-b-mock` use the same mock file store, so a file uploaded on one tab shows on the other after `Refresh`.
 - `stt-compare` shows the selected version and 1 ticked version (`Compare <time>`) side by side.
 - `stt-link` opens a copied URL in a new tab and shows the same file, row and tab.
 - `stt-rename` without a reference: saves names for the speakers of 1 version (`PUT .../versions/<id>/names`) from the Transcript tab.
@@ -17,14 +18,14 @@ The STT tab keeps every uploaded audio file and every transcript run (specs: `do
 - `stt-all` shows the setup table at full width.
 - `stt-compare-page` (`⇆ Compare` in the file header, spec `docs/specs/2026-11-24-stt-compare-design.md`): a full-width page with the reference (or a version) and a version as aligned rows. Words: wrong (amber), missed (struck through), extra (green), wrong speaker (red dashed). A speaker map shows who is who. A click on a speaker chip opens a box with up to 3 samples and a name field (`PUT .../reference` for a reference speaker, `PUT .../versions/<id>/names` for a version label). URL: `.../compare?a=ref&b=<version id>`.
 - `stt-delete`: the 🗑 button of a file card, a version card or the reference row opens a confirm box. "Delete …" sends `DELETE /v1beta/files/<id>` (or `.../versions/<id>`, `.../reference`). Cancel and Escape send nothing.
-- `stt-speaker-sample`: the ＋ of a turn (`Save turn <n> as speaker sample`) opens the box "Save as speaker sample". Pick `＋ New speaker` and type a `Name` (or pick a known speaker), then `Save sample`. The mock log shows `POST /v1beta/speakers`, `POST /v1beta/speakers/<id>/samples` (with `start`, `end`, `size_bytes`) and the signed `PUT /mock-sample-upload/...` with about 32000 bytes per second (16 kHz, 16 bit). The page then shows `Sample saved`. The next run sends `"speakers":true` (and `num_speakers` when "Number of speakers" is set), and the mock names `spk_1` with the known speaker (`🗣 <name>`).
+- `stt-speaker-sample`: the ＋ of a turn (`Save turn <n> as speaker sample`) opens the box "Save as speaker sample". Pick `＋ New speaker` and type a `Name` (or pick a known speaker), then `Save sample`. The mock log shows `POST /v1beta/speakers`, `POST /v1beta/speakers/<id>/samples` (with `start`, `end`, `size_bytes`) and the signed `PUT /mock-sample-upload/...` with about 32000 bytes per second (16 kHz, 16 bit). The page then shows `Sample saved`. The ＋ shows only on a version that has speakers. Every run with `Speakers` ticked sends `"speakers":true` (and `num_speakers` when "Number of speakers" is set). After a sample is saved, the mock names `spk_1` with the known speaker (`🗣 <name>`).
 - `stt-speaker-library`: the card `🗣 Speaker library` in the files column opens `#/stt-mock/library`. Each speaker has a name field with `Rename`, its samples (▶ plays the WAV clip, the file name opens the file) and 🗑 buttons for a sample and the speaker (each with a confirm box: `Delete sample`, `Delete speaker`).
 - `stt-curl` shows the `transcribe` call as curl with `$KEY` in "Request details".
 
 ## How to get to it (user POV)
 
-- Choose the tab link `STT-A mock` in the header.
-- Open `<ui_url>#/stt-mock` or a deep link (see above) directly.
+- Choose the tab link `STT-A mock` or `STT-B mock` in the header, or the model name on the Home page.
+- Open `<ui_url>#/stt-mock`, `<ui_url>#/stt-b-mock` or a deep link (see above) directly.
 
 ## Driving it with Paseo browser
 
@@ -37,10 +38,10 @@ Preconditions:
 
 Steps:
 
-- **Open the tab.** Run `browser_new_tab` with `<ui_url>#/stt-mock` and `browser_wait` for `Drop an audio file`. Before the key is entered, the tab shows `Scores: Error: HTTP 403: bad key`. This is expected.
+- **Open the tab.** Run `browser_new_tab` with `<ui_url>#/stt-mock` and `browser_wait` for `Drop an audio file`. Before the key is entered, the tab shows an error such as `Scores: Error: HTTP 403: bad key` or `Speaker library: Error: HTTP 403: bad key`. This is expected. After you enter the key, click `Refresh`: a tab that loaded before the key does not load the files again by itself.
 - **Upload (state 1).** Enter the key, then run `browser_upload` on the textbox `Upload a file` with `<run_dir>/stt-small.wav`, and `browser_wait` for `mock run 1`. The card shows `no reference`. The history shows the dashed `＋ Add reference`, no score chip. The work area has only the tab `Transcript` and the name fields.
-- **Again.** Click `＋ New run`, type `t2` in `Label`, click `Transcribe`, and `browser_wait` for `mock run 2`. `mock.log` has `transcribe {"diarization":true,"label":"t2","model":"stt-a"}`.
-- **Model (STT-B).** Click `＋ New run`, select `STT-B Whisper turbo` in `Model`, tick `VAD`, click `Transcribe`, and `browser_wait` for `stt-b +VAD`. `mock.log` has `"model":"stt-b","vad":true`.
+- **Again.** Click `＋ New run`, type `t2` in `Label`, click `Transcribe`, and `browser_wait` for `mock run 2`. `mock.log` has `transcribe {"diarization":true,"label":"t2","speakers":true,"model":"stt-a"}` (`Speakers` and `Use speaker library` are ticked by default).
+- **STT-B and VAD.** Open `<ui_url>#/stt-b-mock`, click `Refresh` and click the file. Click `＋ New run`: there is no `Model` select. Tick `VAD`, click `Transcribe`, and `browser_wait` for `stt-b +VAD`. `mock.log` has `POST /modal/v1beta/files/<id>/transcribe {"diarization":true,"speakers":true,"model":"stt-b","vad":true}`.
 - **Reference (state 3).** Click the `📌 ＋ Add reference` row. Run `browser_upload` on `Import a reference` with the Speechmatics file; the editor page shows 1 card per turn, for example `S1` with `00:00:00.1 – 00:00:03.0` and `Hello there.` Click `Save`, and `browser_wait` for `✓ saved`. Click `← Back`: the tabs `Evaluation` and `Speakers` and the button `✎ Edit reference` show, and each card has a `cpWER` chip.
 - **Speakers.** In `Speakers`, replace `Reference name of S1` with `Alice` and click `Rename in reference`; the match of `spk_1` becomes `Alice`. Click `Use the matches`, then `Save`. `mock.log` has 1 `PUT .../names` line.
 - **Reload.** Reload the page on `.../ref/speakers?v=<id>`. The same tab and version show.
@@ -58,4 +59,5 @@ Steps:
 - The mock keeps files in memory. `down` and `up` start with an empty list.
 - The mock `PUT` route needs no API key, as a real signed GCS URL. The browser sends it with plain `fetch`.
 - A pass here proves the UI logic. It does not prove the real files service, GCS, the GCS CORS rule or the model.
+- Both STT mock tabs have `Wake up` (see `model-tabs.md`). `STT-B mock` calls `GET /modal/health` by default.
 - The STT mock tab has 2 platforms. With the default platform, `mock.log` shows each API path with the `/vertex` prefix (for example `POST /vertex/v1beta/uploads`). The signed URLs (`/mock-upload/`, `/mock-audio/`) have no prefix.

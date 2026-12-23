@@ -49,6 +49,20 @@ MAC_DEPLOY_DIR=/Users/<you>/custom-models-mac
 - `MAC_MEMORY_GB`: `deploy` fails before any restart when the sum of `memory_gb` of the served models is above this value. Default 16.
 - Set `MAC_DEPLOY_DIR` in the `.env` of your developer clone too, when the deploy clone is not at the default path.
 
+### Cloudflare API access (developer clone)
+
+The tunnel config (public hostnames and their services) is kept in Cloudflare, not on the Mac. To read or change it without the dashboard, put 2 lines in the `.env` of the developer clone. Do not put them in the deploy clone `.env`: Caddy reads that file, and no Mac process needs them.
+
+```sh
+CLOUDFLARE_API_TOKEN=<API token: Account > Cloudflare Tunnel: Edit, Zone > DNS: Edit>
+CLOUDFLARE_ACCOUNT_ID=<account that owns the tunnel>
+```
+
+- Read the tunnels: `GET https://api.cloudflare.com/client/v4/accounts/<account id>/cfd_tunnel?is_deleted=false`, with the header `Authorization: Bearer <token>`.
+- Read the ingress rules of 1 tunnel: `GET .../cfd_tunnel/<tunnel id>/configurations`. The hostname of the local Mac run must have the service `http://127.0.0.1:8687`.
+- The `connections[].client_id` of a tunnel is the connector ID that the local `cloudflared` shows on `http://127.0.0.1:20241/ready`. Use it to find the tunnel of this Mac.
+- A change of a public hostname also needs its DNS record (`Zone > DNS: Edit`).
+
 ## Setup on a new Mac
 
 1. Install the tools: `brew install uv ffmpeg caddy cloudflared`.

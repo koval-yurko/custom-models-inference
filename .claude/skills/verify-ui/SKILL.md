@@ -54,16 +54,16 @@ Read-only. It prints `ok` or `FAIL` for each check and exits 1 on a failure. Run
 
 Use the Paseo browser tools (`mcp__paseo__browser_*`; load them with ToolSearch `select:` first). Refs (`@e4`) come from the latest `browser_snapshot` and expire when the page changes, so take a new snapshot after every action that changes the page.
 
-1. Open the tab at the feature's route: `browser_new_tab` with `<ui_url>#/<tab-id>`. Tab IDs from the mock config: `tts-mock`, `llm-mock`, `stt-mock`.
+1. Open the tab at the feature's route: `browser_new_tab` with `<ui_url>#/<tab-id>`. Tab IDs from the mock config: `tts-mock`, `tts-b-mock`, `llm-mock`, `llm-routes-mock`, `stt-mock`, `stt-b-mock`. A URL with no hash opens the Home page, not a tab (see `features/model-tabs.md`).
 2. `browser_wait` for a text that the tab shows when it is loaded (each feature file names it).
 3. `browser_snapshot`. Find elements by their accessible name, not by position:
-   - Tabs: links `TTS mock`, `LLM mock`, `STT mock` in the `navigation`.
+   - Tabs: links `Home`, `TTS mock`, `TTS-B mock (clone)`, `LLM mock`, `LLM-B mock`, `STT-A mock`, `STT-B mock` and `REST API` in the `navigation`.
    - API key: the `textbox` and the buttons `Show` and `Clear` in the `banner`. All 3 share one accessible name that changes with the state (`API keyShowClear`, `API keyHideClear`). Pick them by role and visible text, not by that name.
    - Labels that wrap a field put the field content in its name (for example `TextHello from the test UI.`). Match the start of the name. Disabled fields have no ref.
    - The rest: see the feature file.
 4. Enter text with `browser_type`, not `browser_fill`. `browser_fill` sets the DOM value but React does not see it: the button stays disabled. To replace a value, first `browser_fill` with `""`, then `browser_type` the new text.
 5. Click with `browser_click`. Wait for the result text with `browser_wait` (`timeoutMs` up to 30000).
-6. Read the result: `browser_evaluate` with `() => document.querySelector('main > div:not([hidden])').innerText` returns the text of the visible tab.
+6. Read the result: `browser_evaluate` with `() => document.querySelector('main > div:not([hidden])').innerText` returns the text of the visible tab. All tab panels stay mounted and hidden, so `document.querySelector('main h1')` can return a hidden panel. Filter on `offsetParent` to get the visible one.
 
 The key persists in the browser's `localStorage` (`model-test-ui.api-key`) for the origin `http://127.0.0.1:<ui_port>`. A new run has a new port, so it starts with no key.
 
@@ -92,6 +92,6 @@ Run `down` after a failed attempt too, so no process keeps a port. Old run dirs 
 ## Helpers
 
 - `scripts/verify-ui.py up | doctor | down`: see above. Python 3 standard library only. It needs `node`, `npm` and `lsof`.
-- `ui/mock-server.mjs`: `MOCK_PORT=<port> node ui/mock-server.mjs` (default 5181). It logs one line per request: time, method, path, then the body, or `403 bad key` for a rejected key. A path can start with a platform prefix (`/vertex`, `/runpod`). The mock gives the same answer without the prefix, but the log keeps it, so the log shows which platform the UI called. When you add a panel for a new model type, add its routes here (see the `model-ui` skill) and add a feature file to `features/`.
+- `ui/mock-server.mjs`: `MOCK_PORT=<port> node ui/mock-server.mjs` (default 5181). It logs one line per request: time, method, path, then the body, or `403 bad key` for a rejected key. A path can start with a platform prefix (`/vertex`, `/runpod`, `/modal`). The mock gives the same answer without the prefix, but the log keeps it, so the log shows which platform the UI called. When you add a panel for a new model type, add its routes here (see the `model-ui` skill) and add a feature file to `features/`.
 
 After the app changes, keep `features/` current with the pstack skill `/pstack:maintain-verification-skill`.
