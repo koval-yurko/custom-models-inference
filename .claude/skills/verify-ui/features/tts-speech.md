@@ -8,14 +8,15 @@ The TTS tab turns text into speech. The user picks a voice, speed and format, th
 - `tts-full` asks for the full file (`Wait for the full file`) and shows a player and a `Download <format>` link.
 - `tts-stream` streams PCM (`Stream and play at once (PCM)`), plays it at once and offers a WAV for replay.
 - `tts-long-text` fills about 3 minutes of text with one click.
-- `tts-curl` shows the request as curl with `$KEY`.
+- `tts-curl` shows the request as curl with `$KEY`, in the closed `Request as curl` box with a `Copy` button.
+- `tts-stop` stops a running request with `Stop`. While a full-file request runs, the line `Waiting for the audio…` shows (`Playing while it streams…` in stream mode).
 - `tts-clone` (tab `TTS-B mock (clone)`, `features.clone`): no voice list. The user picks a voice clip (`Voice to clone`) and types its transcript (`What the clip says`). The body has `ref_audio` (a data URL) and `ref_text` instead of `voice`. `Generate` stays disabled until a clip is picked.
 - `tts-wake` (tab `TTS-B mock (clone)`, `features.wake`): the shared `Wake up` control (every tab with `features.wake`, see `model-tabs.md`) calls `GET /modal/health`. The tab never calls it on open. Status: `Not checked. A cold start on Modal takes...`, then the waiting line, then `Awake: it answered after <n> s, at <time>...`, or `Wake-up failed: ...`.
 
 ## How to get to it (user POV)
 
-- Choose the tab link `TTS mock` in the header. It is the first tab, so it also opens at `<ui_url>` with no hash.
-- Open `<ui_url>#/tts-mock` directly.
+- Choose the tab link `TTS mock` or `TTS-B mock (clone)` in the header, or the model name on the Home page. `<ui_url>` with no hash opens the Home page, not this tab.
+- Open `<ui_url>#/tts-mock` or `<ui_url>#/tts-b-mock` directly.
 
 ## Driving it with Paseo browser
 
@@ -42,6 +43,7 @@ The labels wrap their fields, so the accessible name of a field includes its con
 - The `<audio>` player is not in the snapshot. Read it with `browser_evaluate`.
 - Browsers start audio only after a user gesture. Whether a `browser_click` counts as a gesture for audio is not verified. Prove the result by the WAV check and the size, not by sound.
 - The mock never returns 429, so the cold-start retry cannot be driven here.
+- `TTS mock` also has `Wake up` (status `Not checked. A cold start takes a few seconds.`). It calls `GET /v1/audio/voices`, the same request as `Reload voices`, so that `mock.log` line alone does not prove which button was clicked.
 
 ## TTS-B tab (clone and wake)
 
