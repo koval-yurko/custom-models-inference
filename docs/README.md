@@ -13,6 +13,7 @@ Short guides with diagrams. Details are in [`infra/README.md`](../infra/README.m
 | [research/17](research/17-stt-b-live-speakers.md) | Speaker labels in the STT-B live transcript: streaming diarizer, protocol, reconnect, decisions |
 | [research/18](research/18-stt-b-local-mac.md) | STT-B on a MacBook with live streaming and speakers: faster-whisper and Pyannote on MPS, partials every 2 s, launchd service, Cloudflare Tunnel straight to the engine with `LOCAL_API_KEY` |
 | [research/19](research/19-local-mac-deploy.md) | Several models on the local Mac: 1 local gateway behind the Cloudflare Tunnel, launchd start and stop from 1 CLI, the model list in git, and automatic deploy with a self-hosted GitHub Actions runner |
+| [research/20](research/20-tts-local-mac.md) | TTS on the local Mac: Qwen3-TTS 1.7B Base (the TTS-B model) on `mlx-audio`, behind a thin own server (the stock server opens local files named in `ref_audio`), as `/tts-b/` on the Caddy gateway |
 | [openai-clients.md](openai-clients.md) | How an OpenAI-style client (Meetily) calls the LLM and batch STT: base URL, key, model, limits |
 
 Older notes: [`research/`](research/) (options and prices) and [`specs/`](specs/) (design and plans, dated).

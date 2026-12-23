@@ -11,6 +11,7 @@ on:
       - "shared/speech_engine/**"
       - "deployments/stt-b-whisper-turbo-fastapi/local-mac/**"
       - "deployments/stt-b-whisper-turbo-fastapi/services/whisper_engine/**"
+      - "deployments/tts-b-qwen3-tts-vllm-omni/local-mac/**"
       - "local-mac/**"
       - ".github/workflows/local-mac.yml"
   workflow_dispatch:
