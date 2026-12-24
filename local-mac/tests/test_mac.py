@@ -19,18 +19,17 @@ class Core(unittest.TestCase):
         self.assertEqual([x["name"] for x in ms], ["a", "b"])
         self.assertEqual(ms[0]["folder"], FIX / "deployments/a/local-mac")
 
-    def test_validate_rejects_duplicate_port_gateway_port_two_defaults_missing_watch_and_memory(self):
+    def test_validate_rejects_duplicate_port_gateway_port_missing_watch_and_memory(self):
         base = {"serve": True, "memory_gb": 5, "health": "/health", "watch": ["deployments/a/"]}
-        a = {**base, "name": "a", "port": 8688, "default": True}
+        a = {**base, "name": "a", "port": 8688}
         self.assertEqual(m.validate([a], FIX, 16), [])
         self.assertTrue(any("port" in e for e in m.validate([a, {**base, "name": "b", "port": 8688}], FIX, 16)))
         self.assertTrue(any("8687" in e for e in m.validate([{**a, "port": 8687}], FIX, 16)))
-        self.assertTrue(any("default" in e for e in m.validate([a, {**a, "name": "b", "port": 8689}], FIX, 16)))
-        self.assertTrue(any("default" in e for e in m.validate([{**a, "default": False}], FIX, 16)))
+        self.assertEqual(m.validate([a, {**a, "name": "b", "port": 8689}], FIX, 16), [])  # no default model needed
         self.assertTrue(any("watch" in e for e in m.validate([{**a, "watch": ["nope/"]}], FIX, 16)))
         self.assertTrue(any("memory" in e for e in m.validate([a], FIX, 4)))
-        self.assertTrue(any("name" in e for e in m.validate([a, {**a, "port": 8689, "default": False}], FIX, 16)))
-        self.assertEqual(m.validate([{**a, "serve": False, "default": False}], FIX, 16), [])  # nothing served
+        self.assertTrue(any("name" in e for e in m.validate([a, {**a, "port": 8689}], FIX, 16)))
+        self.assertEqual(m.validate([{**a, "serve": False}], FIX, 16), [])  # nothing served
 
     def test_real_model_json_files_are_valid(self):
         models = m.load_models(m.ROOT)
@@ -160,16 +159,18 @@ class Commands(unittest.TestCase):
 
 class GatewayConfig(unittest.TestCase):
     def test_caddyfile_routes_and_no_key(self):
-        t = m.caddyfile([{"name": "stt-b", "port": 8688, "serve": True, "default": True},
-                         {"name": "x", "port": 8690, "serve": False, "default": False}])
+        t = m.caddyfile([{"name": "stt-b", "port": 8688, "serve": True},
+                         {"name": "x", "port": 8690, "serve": False}])
         for s in ("admin off", "persist_config off", "bind 127.0.0.1", ":8687", "{env.LOCAL_API_KEY}",
                   "handle_path /stt-b/*", "reverse_proxy 127.0.0.1:8688", "PUT, DELETE", "/stt-b/health"):
             self.assertIn(s, t)
         self.assertNotIn("{$LOCAL_API_KEY}", t)
         self.assertNotIn("8690", t)
+        self.assertEqual(t.count("reverse_proxy"), 1)  # no default model: only /stt-b/* has a route
+        self.assertIn("unknown model", t)
 
     def test_caddyfile_without_served_models(self):
-        self.assertIn("no model", m.caddyfile([{"name": "x", "port": 8690, "serve": False}]))
+        self.assertIn("unknown model", m.caddyfile([{"name": "x", "port": 8690, "serve": False}]))
 
     def test_gateway_run_env_is_minimal(self):
         with mock.patch.object(m.os, "execve") as ex, mock.patch.object(m.shutil, "which", return_value="/b/caddy"), \
@@ -184,7 +185,7 @@ class GatewayConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "CADDYFILE", Path(d) / "Caddyfile"), \
                 mock.patch.object(m, "agent_loaded", return_value=True), mock.patch.object(m, "agent_restart") as rs, \
                 mock.patch.object(m, "wait_healthy", return_value=True) as wh:
-            self.assertTrue(m.gateway_reload([{"name": "a", "port": 9001, "serve": True, "default": True}]))
+            self.assertTrue(m.gateway_reload([{"name": "a", "port": 9001, "serve": True}]))
             self.assertIn("127.0.0.1:9001", (Path(d) / "Caddyfile").read_text())
         rs.assert_called_once_with("com.custom-models.gateway")
         wh.assert_called_once_with(8687, "/gateway/health", 30)

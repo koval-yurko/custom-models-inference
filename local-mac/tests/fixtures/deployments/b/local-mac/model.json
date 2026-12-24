@@ -1,1 +1,1 @@
-{"name": "b", "serve": true, "default": false, "port": 9002, "memory_gb": 1, "health": "/health", "health_timeout_s": 5, "watch": ["deployments/b/"]}
+{"name": "b", "serve": true, "port": 9002, "memory_gb": 1, "health": "/health", "health_timeout_s": 5, "watch": ["deployments/b/"]}
