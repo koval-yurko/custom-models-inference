@@ -33,13 +33,24 @@ class Stub(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def start_caddy(text, env_text, port):
+class CutStub(Stub):
+    """Promises 1000 bytes and sends 5: Caddy logs 'aborting with incomplete response' with the request headers."""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "1000")
+        self.end_headers()
+        self.wfile.write(b"short")
+        self.close_connection = True
+
+
+def start_caddy(text, env_text, port, log=subprocess.DEVNULL):
     d = tempfile.mkdtemp()
     (Path(d) / "Caddyfile").write_text(text)
     (Path(d) / ".env").write_text(env_text)
     p = subprocess.Popen([shutil.which("caddy"), "run", "--config", f"{d}/Caddyfile", "--adapter", "caddyfile",
                           "--envfile", f"{d}/.env"], env={"PATH": os.environ["PATH"], "HOME": d},
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdout=log, stderr=log)
     for _ in range(100):
         if m.health_code(port, "/gateway/health") == 200:
             return p, d
@@ -130,6 +141,40 @@ class Gateway(unittest.TestCase):
             caddy.terminate()
             caddy.wait(10)
             shutil.rmtree(d, ignore_errors=True)
+
+
+@unittest.skipUnless(shutil.which("caddy"), "caddy is not installed (brew install caddy)")
+class GatewayLog(unittest.TestCase):
+    def test_key_not_in_log(self):
+        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CutStub)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        port, log = free_port(), tempfile.NamedTemporaryFile(suffix=".log", delete=False)
+        caddy, d = start_caddy(m.caddyfile([{"name": "tts-b", "port": stub.server_port, "serve": True}], port),
+                               f"LOCAL_API_KEY={KEY}\n", port, log)
+        try:
+            for h in ({"x-api-key": KEY}, {"Authorization": f"Bearer {KEY}"}):
+                try:
+                    call(port, "/tts-b/v1/audio/speech", headers=h)
+                except Exception:  # the cut body: the client side does not matter here
+                    pass
+            text = ""
+            for _ in range(50):
+                text = Path(log.name).read_text()
+                if text.count("aborting with incomplete response") >= 2:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(text.count("aborting with incomplete response"), 2, text[-2000:])
+            self.assertNotIn(KEY, text)
+            self.assertIn('"X-Api-Key":"REDACTED"', text)
+            self.assertIn('"Authorization":"REDACTED"', text)
+        finally:
+            caddy.terminate()
+            caddy.wait(10)
+            stub.shutdown()
+            stub.server_close()
+            shutil.rmtree(d, ignore_errors=True)
+            log.close()
+            os.unlink(log.name)
 
 
 if __name__ == "__main__":

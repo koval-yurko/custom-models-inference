@@ -4,8 +4,9 @@ It runs in the venv of .local/tts-b/ (model.py `command`), on 127.0.0.1, with no
 LOCAL_API_KEY). The stock mlx_audio.server is not used: it loads any model a caller names and opens local files named
 in ref_audio. This server takes only the TTS-B fields (the vLLM-Omni body of the cloud TTS-B):
   POST /v1/audio/speech  {input, ref_audio (data URL), ref_text, language, response_format, stream, stream_format}
-  GET  /health           200 after the model is loaded
+  GET  /health           200 after the model is loaded; "busy": true while a request holds the GPU
 A stream is raw 16-bit mono PCM at the model rate (24 kHz). Requests run 1 at a time (1 Metal GPU).
+Each request writes a start line and an end line (done, client gone or error) to server.log.
 Env: HOST, PORT, MODEL_DIR (the weights), SERVED_MODEL (the accepted `model` value).
 """
 
@@ -69,7 +70,8 @@ def check_request(body, served: str) -> dict:
 
 
 def main():
-    import io, threading
+    import asyncio, io, logging, time
+    from concurrent.futures import ThreadPoolExecutor
     from contextlib import asynccontextmanager
 
     import anyio
@@ -83,7 +85,45 @@ def main():
     from mlx_audio.tts.utils import load_model
 
     served = os.environ.get("SERVED_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
-    state, lock = {}, threading.Lock()  # MLX runs 1 generation at a time on the GPU
+    state = {}
+    # Every MLX call runs on this 1 thread, and one request at a time holds `gpu_lock` (1 Metal GPU). An asyncio
+    # lock, not a threading one: a client that hangs up mid-stream once left a paused generator holding a
+    # threading.Lock, and every later request waited forever (eleven-labs-english-agent, 2026-12-24).
+    gpu = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+    gpu_lock = asyncio.Lock()
+
+    def on_gpu(fn, *args):
+        return asyncio.wrap_future(gpu.submit(fn, *args))
+
+    log = logging.getLogger("uvicorn.error")  # the stream and format of the uvicorn lines in server.log
+
+    @asynccontextmanager
+    async def gpu_request(mode, chars, ref_s):
+        """Holds `gpu_lock` for 1 request and logs its start and end. The caller sets job["end"] = "done" and
+        job["samples"]; a cancel (client gone) or an exception leaves the matching end text."""
+        t0, job = time.monotonic(), {"end": "client gone", "samples": 0, "wait": None}
+        log.info("tts %s start: %d chars, ref %.1f s, %s", mode, chars, ref_s,
+                 "GPU busy: waits for the lock" if gpu_lock.locked() else "GPU free")
+        try:
+            async with gpu_lock:
+                job["wait"] = time.monotonic() - t0
+                yield job
+        except Exception as e:
+            job["end"] = f"error {type(e).__name__}: {e}"
+            raise
+        finally:
+            log.info("tts %s end: %s, audio %.1f s in %.1f s (lock wait %s)", mode, job["end"],
+                     job["samples"] / state["model"].sample_rate, time.monotonic() - t0,
+                     "-" if job["wait"] is None else f"{job['wait']:.1f} s")
+
+    class ClosingStream(StreamingResponse):
+        """Closes its generator even when the client hangs up: Starlette's `async for` does not."""
+        async def stream_response(self, send):
+            try:
+                await super().stream_response(send)
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await self.body_iterator.aclose()
 
     @asynccontextmanager
     async def lifespan(_):
@@ -105,7 +145,7 @@ def main():
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "model": served}
+        return {"status": "ok", "model": served, "busy": gpu_lock.locked()}
 
     @app.post("/v1/audio/speech")
     async def speech(request: Request):
@@ -123,20 +163,29 @@ def main():
         if not ref.size:
             return error(400, "ref_audio has no audio")
         kw = dict(text=args["text"], ref_audio=ref, ref_text=args["ref_text"], lang_code=args["lang_code"])
+        req = (len(args["text"]), ref.size / model.sample_rate)
 
         if args["stream"]:
-            def chunks():  # Starlette runs a sync generator in a thread; closing it releases the lock
-                with lock:
-                    for r in model.generate(**kw, stream=True, streaming_interval=0.5):
-                        if r.audio.size:
-                            yield encode(samples(r.audio), model.sample_rate, "pcm")
-            return StreamingResponse(chunks(), media_type="audio/pcm")
+            async def chunks():
+                async with gpu_request("stream", *req) as job:
+                    gen = model.generate(**kw, stream=True, streaming_interval=0.5)
+                    try:
+                        while (r := await on_gpu(next, gen, None)) is not None:
+                            if r.audio.size:
+                                job["samples"] += r.audio.size
+                                yield encode(samples(r.audio), model.sample_rate, "pcm")
+                        job["end"] = "done"
+                    finally:  # shielded: a cancelled request must still close the generator before the lock opens
+                        with anyio.CancelScope(shield=True):
+                            await on_gpu(gen.close)
+            return ClosingStream(chunks(), media_type="audio/pcm")
 
         def whole():
-            with lock:
-                parts = [samples(r.audio) for r in model.generate(**kw)]
+            parts = [samples(r.audio) for r in model.generate(**kw)]
             return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-        audio = await anyio.to_thread.run_sync(whole)
+        async with gpu_request(args["format"], *req) as job:
+            audio = await on_gpu(whole)
+            job["samples"], job["end"] = audio.size, "done"
         if not audio.size:
             return error(500, "the model made no audio")
         media = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac", "opus": "audio/ogg", "pcm": "audio/pcm"}
