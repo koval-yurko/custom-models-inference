@@ -26,7 +26,16 @@ The same body as the cloud TTS-B, on `https://<tunnel host>/tts-b/v1/audio/speec
 | `stream`, `stream_format` | `true` and `"audio"`: raw 16-bit mono PCM at 24 kHz, in chunks. A stream takes only `pcm` |
 | `model` | Empty, or `Qwen/Qwen3-TTS-12Hz-1.7B-Base`. Any other value gets `400` |
 
-The server ignores the other fields (`speed`, `max_new_tokens`). A `voice` gets `400`, because the Base model has no fixed voices. A bad request gets `400` before the first byte of audio. Requests run 1 at a time. `GET /health` (no key) answers `200` after the model is loaded.
+The server ignores the other fields (`speed`, `max_new_tokens`). A `voice` gets `400`, because the Base model has no fixed voices. A bad request gets `400` before the first byte of audio. Requests run 1 at a time. `GET /health` (no key) answers `200` after the model is loaded. Its field `busy` is `true` while a request holds the GPU.
+
+Each request writes 2 lines to `server.log` (`local-mac/mac.py logs tts-b`):
+
+```text
+INFO:     tts stream start: 92 chars, ref 4.0 s, GPU free
+INFO:     tts stream end: client gone, audio 0.5 s in 0.2 s (lock wait 0.0 s)
+```
+
+The end line gives `done`, `client gone` or `error <type>: <message>`. A start line without an end line, or `busy: true` for a long time, means a stuck request. Restart the model with `local-mac/mac.py restart tts-b`.
 
 The server has no WebSocket route (`/v1/audio/speech/stream` of the cloud TTS-B).
 
