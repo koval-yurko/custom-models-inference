@@ -24,6 +24,7 @@ flowchart LR
 - The gateway checks the key in 3 forms: `x-api-key: <key>`, `Authorization: Bearer <key>`, `Authorization: Token <key>`. A missing or wrong key gets `401`, also on a WebSocket upgrade. `/<model>/health` and `/gateway/health` need no key. `OPTIONS` gets `204`. Every answer has the CORS headers.
 - The public hostname is `https://models.kovalchuk.win`. Every call needs the model prefix: `/<model>/*` goes to that model with the prefix removed. There is no default model: any other path gets `404` (`{"error":"unknown model: use /<model>/..."}`). Example: `https://models.kovalchuk.win/stt-b/v1/audio/transcriptions`.
 - Caddy reads `LOCAL_API_KEY` from the deploy clone `.env` itself (`--envfile`), at each request. The Caddyfile (`.local/Caddyfile`) has no key.
+- A log filter in the Caddyfile writes `REDACTED` in place of the `X-Api-Key` and `Authorization` headers. Caddy writes all request headers to `gateway.log` when a proxied answer fails (for example, a client hangs up). Without the filter, the log had the plain key.
 - Everything binds to `127.0.0.1`. No port is open to the network.
 
 ## The deploy clone

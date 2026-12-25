@@ -391,7 +391,9 @@ KEY_OK = ('{env.LOCAL_API_KEY} != "" && ('
 
 
 def caddyfile(models: list[dict], listen: int = GATEWAY_PORT) -> str:
-    """The gateway config of the served models: key check, CORS, /<model>/* without its prefix, 404 for any other path."""
+    """The gateway config of the served models: key check, CORS, /<model>/* without its prefix, 404 for any other path.
+    The log filter hides the key headers: a reverse_proxy warning (for example a client that hangs up) logs every
+    request header, so gateway.log had the plain LOCAL_API_KEY (seen 2026-12-24)."""
     served = [m for m in models if m.get("serve")]
     open_paths = " ".join(["/gateway/health", *(f"/{m['name']}/health" for m in served)])
     cors = "\n".join(f'\t\t\t{k} "{v}"' for k, v in CORS.items())
@@ -403,6 +405,12 @@ def caddyfile(models: list[dict], listen: int = GATEWAY_PORT) -> str:
 \tadmin off
 \tpersist_config off
 \tauto_https off
+\tlog {{
+\t\tformat filter {{
+\t\t\trequest>headers>X-Api-Key replace REDACTED
+\t\t\trequest>headers>Authorization replace REDACTED
+\t\t}}
+\t}}
 }}
 
 :{listen} {{
